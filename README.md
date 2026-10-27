@@ -1,11 +1,5 @@
 # AMP prediction
 
-## What it does
-
-1. Builds a table of AMP and non-AMP peptides with labels (MIC, HC50, toxic, active against C. albicans).
-2. Turns the sequences into ESM-2 embeddings.
-3. Trains simple models on them and compares the results.
-
 ## How to run
 
 1. Install the packages: `pip install -r requirements.txt`
