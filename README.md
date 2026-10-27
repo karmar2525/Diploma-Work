@@ -1,7 +1,5 @@
 # AMP prediction
 
-Code for my bachelor's thesis on predicting antimicrobial peptides (AMP) with machine learning.
-
 ## What it does
 
 1. Builds a table of AMP and non-AMP peptides with labels (MIC, HC50, toxic, active against C. albicans).
