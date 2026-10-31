@@ -155,3 +155,40 @@ def plot_length_distribution(amp_lengths, non_amp_lengths, title, path):
     plt.tight_layout()
     plt.savefig(path, dpi=300)
     plt.close()
+
+
+def length_match_bin(n):
+    # one bin per length up to 40 aa, then bins of 5 aa, used to match the lengths of two sets
+    n = int(n)
+    if n <= 40:
+        return n
+    return 40 + 5 * ((n - 41) // 5 + 1)
+
+
+def match_negatives_by_length(negatives, pos_lengths, ratios, seed):
+    # for every length bin take (ratio x number of positives in the bin) negatives
+    # the negatives of a smaller ratio are always a part of those of a larger ratio
+    # returns {ratio: list of the row labels of the chosen negatives}
+    rng = np.random.RandomState(seed)
+    pos_bins = pos_lengths.apply(length_match_bin).value_counts().sort_index()
+    neg_bins = negatives["length"].apply(length_match_bin).to_numpy()
+
+    order = {}
+    for b in pos_bins.index:
+        rows = np.array(negatives.index[neg_bins == b])
+        rng.shuffle(rows)
+        order[b] = rows
+
+    chosen = {}
+    for r in ratios:
+        picked, missing = [], 0
+        for b, n_pos in pos_bins.items():
+            want = int(round(r * n_pos))
+            picked.extend(order[b][:want])
+            missing += max(0, want - len(order[b]))
+        chosen[r] = picked
+        text = f"ratio 1:{r:g}: {len(picked)} negatives for {int(pos_bins.sum())} positives"
+        if missing:
+            text += f", {missing} missing in the length bins"
+        print(text)
+    return chosen

@@ -8,3 +8,6 @@ scipy>=1.10
 scikit-learn>=1.3
 torch>=2.0
 transformers>=4.30
+
+# only for 18_finetune.py --mode lora
+# peft>=0.7

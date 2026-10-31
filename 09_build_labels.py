@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import pandas as pd
 
-from config import out_dir, toxic_hc50_ugml, antifungal_mic_ugml
+from config import out_dir, toxic_hc50_ugml, antifungal_mic_ugml, mic_active_ugml
 
 out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -121,6 +121,17 @@ def class_labels(df, value_col, censor_col, threshold, name):
     return label.dropna().reset_index()
 
 
+def strong_amp_labels(mic, limit):
+    # 1 if the peptide has a mic up to the limit against any organism
+    # 0 if it has mic measurements but none that low, no row if it has no mic at all
+    # ">128" says nothing about being below the limit, "<2" and "2" do
+    valid = mic[mic["mic_ugml"].notna() & (mic["mic_ugml"] > 0)]
+    c = valid["mic_censor"].fillna("").astype(str).str.strip()
+    good = ~c.isin([">", "≥", ">="]) & (valid["mic_ugml"] <= limit)
+    out = good.groupby(valid["sequence"]).any().astype(int).rename("Strong_AMP")
+    return out.reset_index()
+
+
 def load_hc50_raw():
     # hc50 measurements from dbaasp, and from hemolytik for sequences that dbaasp does not have
     hc = pd.read_csv(out_dir / "hc50_raw.csv")
@@ -163,6 +174,18 @@ def main():
     human_only = valid_hc.groupby("sequence")["_human"].all().astype(int).rename("HC50_human_only")
     hc50 = hc50.merge(human_only.reset_index(), on="sequence", how="left")
 
+    # hc50 on human erythrocytes only, for the hc50 module
+    # HC50_human_* uses the bounds too, HC50_human_exact_* only the exact values
+    human_hc = valid_hc[valid_hc["_human"]]
+    hc50_human = aggregate(human_hc, "hc50_ugml", "hc50_censor", "HC50_human", use_bounds=True)
+    c_human = human_hc["hc50_censor"].fillna("").astype(str).str.strip()
+    exact_hc = human_hc[~c_human.isin([">", "≥", ">=", "<", "≤", "<="])]
+    hc50_exact = aggregate(exact_hc, "hc50_ugml", "hc50_censor", "HC50_human_exact")[
+        ["sequence", "HC50_human_exact_log10", "HC50_human_exact_count"]]
+
+    # strong amps for the amp module
+    strong = strong_amp_labels(mic, mic_active_ugml)
+
     # classification labels
     toxic = class_labels(valid_hc, "hc50_ugml", "hc50_censor", toxic_hc50_ugml, "Toxic")
     calb_valid = mic[calb_mask & mic.mic_ugml.notna() & (mic.mic_ugml > 0)]
@@ -171,7 +194,8 @@ def main():
 
     # join everything to the positives
     targets = pos[["sequence"]].copy()
-    for part in (mic_pos, mic_neg, mic_fun, mic_calb, hc50, toxic, antifungal):
+    for part in (mic_pos, mic_neg, mic_fun, mic_calb, hc50, toxic, antifungal,
+                 strong, hc50_human, hc50_exact):
         targets = targets.merge(part, on="sequence", how="left")
 
     # selectivity index
@@ -207,6 +231,15 @@ def main():
         print(f"{col:21s}: {n1:5d} {one}, {n0:5d} {zero}, {unk:5d} without label")
     n_hc_unlabeled = int((targets["HC50_median"].notna() & targets["Toxic"].isna()).sum())
     print(f"with hc50 but without a Toxic label (no deciding measurement): {n_hc_unlabeled}")
+
+    n_strong = int((targets["Strong_AMP"] == 1).sum())
+    n_weak = int((targets["Strong_AMP"] == 0).sum())
+    n_no_mic = int(targets["Strong_AMP"].isna().sum())
+    print(f"\nstrong amps (MIC <= {mic_active_ugml:g} ug/ml against any organism): {n_strong}")
+    print(f"with a MIC but none that low: {n_weak}, without a MIC: {n_no_mic}")
+    n_hum = int(targets["HC50_human_median"].notna().sum())
+    n_hum_exact = int(targets["HC50_human_exact_log10"].notna().sum())
+    print(f"hc50 on human erythrocytes: {n_hum} peptides, {n_hum_exact} with an exact value")
 
     print(f"\nsaved: {out_dir / 'targets_table.csv'}")
 

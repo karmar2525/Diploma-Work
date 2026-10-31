@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 from Bio.SeqUtils.ProtParam import ProteinAnalysis
 
-from config import out_dir, short_len_max, test_fraction, random_seed
+from config import out_dir, short_len_max, test_fraction, random_seed, amp_neg_ratios
+from utils import match_negatives_by_length
 
 out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -18,13 +19,19 @@ MAIN_COLS = [
     "MIC_Gram_pos_log10", "MIC_Gram_neg_log10", "MIC_fungal_log10", "HC50_log10",
     "SI_pos_log10", "SI_neg_log10",
     "MIC_Calbicans_log10", "Toxic", "Antifungal_Calbicans",
+    "Strong_AMP", "HC50_human_log10", "HC50_human_exact_log10",
 ]
 
 HEADS = ["MIC_Gram_pos", "MIC_Gram_neg", "MIC_fungal", "MIC_Calbicans", "HC50"]
 TARGET_EXTRA_COLS = (
     [f"{h}_{s}" for h in HEADS for s in ("median", "count", "any_censored", "weight")]
     + ["HC50_human_only"]
+    + [f"HC50_human_{s}" for s in ("median", "count", "any_censored", "weight")]
+    + ["HC50_human_exact_count"]
 )
+
+# 1 = the row is in the amp module (strong amps and negatives matched to their lengths)
+AMP_SET_COLS = [f"amp_set_1to{r:g}" for r in amp_neg_ratios]
 
 OTHER_COLS = [
     "seq_id", "Cluster_ID_40", "Cluster_ID_50", "Cluster_ID_70", "Micro_Cluster",
@@ -109,6 +116,25 @@ def assign_split(master):
         master.loc[mask, "split"] = "final_test"
 
 
+def add_amp_sets(master):
+    # amp module: strong amps (mic up to the limit) and negatives with the same length distribution
+    # the other amps (no mic, or only a weak one) are in neither class
+    # the negatives are matched inside every split, so dev and the test set both keep the ratio
+    strong = (master.label == 1) & (master["Strong_AMP"] == 1)
+    for r in amp_neg_ratios:
+        col = f"amp_set_1to{r:g}"
+        master[col] = 0
+        master.loc[strong, col] = 1
+
+    for split in ("dev", "final_test"):
+        print(f"\nmatching negatives in {split}:")
+        negatives = master[(master.label == 0) & (master.split == split)]
+        pos_lengths = master.loc[strong & (master.split == split), "length"]
+        chosen = match_negatives_by_length(negatives, pos_lengths, amp_neg_ratios, random_seed)
+        for r in amp_neg_ratios:
+            master.loc[chosen[r], f"amp_set_1to{r:g}"] = 1
+
+
 def main():
     print("loading data...")
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
@@ -147,9 +173,10 @@ def main():
     master["frac_KR"] = feats.apply(lambda t: t[2])
 
     assign_split(master)
+    add_amp_sets(master)
 
     # unify the columns
-    all_cols = MAIN_COLS + TARGET_EXTRA_COLS + OTHER_COLS
+    all_cols = MAIN_COLS + TARGET_EXTRA_COLS + AMP_SET_COLS + OTHER_COLS
     master = master.reindex(columns=all_cols)
     master.to_csv(out_dir / "master_table.csv", index=False)
 
@@ -187,6 +214,20 @@ def main():
     for col in ["Toxic", "Antifungal_Calbicans"]:
         print(col)
         print(master.groupby("split")[col].value_counts().unstack(fill_value=0).to_string())
+
+    print("\nstrong amps (Strong_AMP == 1) by split:")
+    print(master[master.Strong_AMP == 1].groupby("split").size().to_string())
+
+    print("\namp module, rows in the set by class and split:")
+    for col in AMP_SET_COLS:
+        sub = master[master[col] == 1]
+        print(col)
+        print(sub.groupby(["label", "split"]).size().unstack(fill_value=0).to_string())
+        print(f"median length: AMP {sub[sub.label == 1].length.median():g}, "
+              f"non-AMP {sub[sub.label == 0].length.median():g}")
+
+    print("\nhc50 module (human erythrocytes), labeled peptides by split:")
+    print(master.groupby("split")[["HC50_human_log10", "HC50_human_exact_log10"]].count().to_string())
 
     print(f"\nsaved: {out_dir / 'master_table.csv'}")
 

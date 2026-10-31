@@ -100,10 +100,12 @@ def make_regressors():
 
 
 def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_model,
-                             weight_arg, n_splits=5):
+                             weight_arg, n_splits=5, train_ok=None, eval_ok=None):
     # cross-validation where whole groups stay together
     # the models train on all labels with weights, the scores are given twice:
     # on all validation peptides and on the ones without a censored measurement
+    # train_ok and eval_ok (arrays of True/False) can leave some peptides out of the training
+    # or out of the scoring, e.g. to compare different cuts of the extreme values on the same peptides
     X = df[feature_cols].values
     y = df[y_col].values
     w = weight.values
@@ -114,13 +116,15 @@ def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_mod
     n_eval = {"all": 0, "exact only": 0}
 
     for train_idx, val_idx in GroupKFold(n_splits=n_splits).split(X, y, groups):
+        tr = train_idx if train_ok is None else train_idx[train_ok[train_idx]]
         model = make_model()
-        model.fit(X[train_idx], y[train_idx], **{weight_arg: w[train_idx]})
+        model.fit(X[tr], y[tr], **{weight_arg: w[tr]})
         pred = model.predict(X[val_idx])
-        train_mean = np.mean(y[train_idx])
+        train_mean = np.mean(y[tr])
 
-        for name, mask in (("all", np.ones(len(val_idx), dtype=bool)),
-                           ("exact only", c[val_idx] == 0)):
+        base = np.ones(len(val_idx), dtype=bool) if eval_ok is None else eval_ok[val_idx]
+        for name, mask in (("all", base),
+                           ("exact only", base & (c[val_idx] == 0))):
             y_true = y[val_idx][mask]
             # too few peptides or all the same value, nothing to score
             if mask.sum() < 5 or np.std(y_true) == 0:
@@ -150,7 +154,8 @@ def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_mod
     return result
 
 
-def run_regression_target(target_name, y_col, df, heads, feature_sets, models):
+def run_regression_target(target_name, y_col, df, heads, feature_sets, models,
+                          train_ok=None, eval_ok=None):
     weight = df[[f"{h}_weight" for h in heads]].min(axis=1)
     censored = df[[f"{h}_any_censored" for h in heads]].max(axis=1)
 
@@ -161,7 +166,8 @@ def run_regression_target(target_name, y_col, df, heads, feature_sets, models):
     for set_name, cols in feature_sets.items():
         for model_name, (make_model, weight_arg) in models.items():
             res = cross_validate_regressor(df, cols, y_col, weight, censored,
-                                           make_model, weight_arg)
+                                           make_model, weight_arg,
+                                           train_ok=train_ok, eval_ok=eval_ok)
             for eval_name, r in res.items():
                 rows.append({
                     "target": target_name,

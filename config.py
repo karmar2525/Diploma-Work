@@ -41,9 +41,19 @@ negative_files = {
 # identity threshold for cd-hit-2d on negatives, chosen with the supervisor
 neg_identity = 0.6
 
-# thresholds for the toxic and antifungal labels, in ug/ml
-toxic_hc50_ugml = 100.0       # hc50 below this = toxic
-antifungal_mic_ugml = 64.0    # mic up to this = active against c. albicans
+# a peptide with a mic up to this limit (ug/ml) against any organism counts as a strong amp
+# the same limit gives the label active against c. albicans
+mic_active_ugml = 32.0
+antifungal_mic_ugml = mic_active_ugml
+
+# old binary toxic label, hc50 below this (ug/ml) = toxic, the hc50 module does not use it
+toxic_hc50_ugml = 100.0
+
+# share of the hc50 values cut from each end before training the hc50 module
+hc50_trim = 0.025
+
+# negatives per strong amp in the amp module, matched by length (1 = as many as positives)
+amp_neg_ratios = (1, 5)
 
 # esm-2 model for the embeddings, the smallest one fits a laptop
 # bigger ones: esm2_t12_35M_UR50D, esm2_t30_150M_UR50D, esm2_t33_650M_UR50D
