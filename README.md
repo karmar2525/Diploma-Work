@@ -1,9 +1,5 @@
 # AMP prediction
 
-Code for my bachelor's thesis on predicting antimicrobial peptides (AMP) with ESM-2.
-There are three modules: (1) AMP or not, (2) HC50 on human erythrocytes (regression),
-(3) activity against C. albicans.
-
 ## How to run
 
 1. Install the packages: `pip install -r requirements.txt`
