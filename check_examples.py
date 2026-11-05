@@ -2,7 +2,6 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pandas as pd
-
 from config import out_dir, random_seed
 
 # prints the raw measurements behind a few labels, so they can be checked by hand
@@ -10,15 +9,11 @@ from config import out_dir, random_seed
 
 n_examples = 3
 
-
 def norm(series):
     return series.astype(str).str.upper().str.strip()
 
-
 def show_hc50(master, hc50_raw, title, mask):
-    print("\n" + "=" * 90)
     print(title)
-    print("=" * 90)
     for _, row in master[mask].sample(n=n_examples, random_state=random_seed).iterrows():
         print(f"\n{row['ID_Peptide']}  ({row['length']} aa)  {row['sequence']}")
         print(f"label Toxic = {row['Toxic']:.0f}, HC50 estimate = {row['HC50_median']:.1f} ug/ml, "
@@ -27,11 +22,8 @@ def show_hc50(master, hc50_raw, title, mask):
         print(rows[["hc50_value_original", "unit_original", "hc50_ugml", "hc50_censor",
                     "target_cell", "source"]].to_string(index=False))
 
-
 def show_candida(master, mic_raw, title, mask):
-    print("\n" + "=" * 90)
     print(title)
-    print("=" * 90)
     for _, row in master[mask].sample(n=n_examples, random_state=random_seed).iterrows():
         print(f"\n{row['ID_Peptide']}  ({row['length']} aa)  {row['sequence']}")
         print(f"label Antifungal_Calbicans = {row['Antifungal_Calbicans']:.0f}, "
@@ -42,7 +34,6 @@ def show_candida(master, mic_raw, title, mask):
                        .str.contains("candida albicans")]
         print(rows[["mic_value_original", "unit_original", "mic_ugml", "mic_censor",
                     "target_species"]].to_string(index=False))
-
 
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
@@ -64,7 +55,6 @@ def main():
     show_candida(master, mic_raw, "NOT ACTIVE against C. albicans", master["Antifungal_Calbicans"] == 0)
 
     print("\nthresholds: see toxic_hc50_ugml and antifungal_mic_ugml in config.py")
-
 
 if __name__ == "__main__":
     main()

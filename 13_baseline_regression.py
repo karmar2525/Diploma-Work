@@ -1,3 +1,4 @@
+# baseline regression on the hand-made features (older labels)
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -9,7 +10,6 @@ from utils import add_composition, FEATURE_SETS
 
 # only these two sets of features, the others make little sense for regression
 USED_SETS = ["3 physchem", "composition + length + 3 physchem"]
-
 
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
@@ -32,7 +32,6 @@ def main():
     print("\nrmse_mean_model is the error of always predicting the mean of the training labels")
     print("r2 close to 0 means the model is no better than that")
     print(f"saved: {out_dir / 'baseline_regression_results.csv'}")
-
 
 if __name__ == "__main__":
     main()

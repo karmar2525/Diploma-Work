@@ -1,9 +1,10 @@
+# cuts the windows of the negatives from the cytoplasmic proteins of UniProt
+
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bisect
 import random
-
 import pandas as pd
 from Bio import SeqIO
 
@@ -13,7 +14,6 @@ from utils import clean_seq, plot_length_distribution
 out_dir.mkdir(parents=True, exist_ok=True)
 
 random.seed(random_seed)
-
 
 def load_proteins():
     # load the whole proteins and remove duplicates
@@ -52,14 +52,12 @@ def load_proteins():
 
 
 def parent_accession(protein_id):
-    # sp|P12345|NAME_HUMAN gives P12345
+    # sp|P12345|name_human gives P12345
     parts = protein_id.split("|")
     return parts[1] if len(parts) >= 2 else protein_id
 
-
 def cut_windows(proteins, target_lengths, pos_seqs):
-    # for every length from the amp distribution pick a protein and cut a window of that length
-    # first try proteins that were not used yet, only then allow reusing them
+    # sample a protein for each length, using unused proteins first and reusing only if needed
     proteins = sorted(proteins, key=lambda p: len(p[1]))
     lens = [len(p[1]) for p in proteins]
 

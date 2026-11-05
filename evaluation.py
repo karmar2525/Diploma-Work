@@ -8,11 +8,10 @@ from sklearn.metrics import (roc_auc_score, average_precision_score,
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-
 from config import random_seed
 
-# regression targets: (column with the label, heads that the label depends on)
-# the weight is the lowest weight of those heads, the label is censored if any of them is
+# regression targets: label column and contributing measurement heads
+# weight is the lowest head weight; censored if any head is censored
 REGRESSION_TARGETS = {
     "MIC Gram+": ("MIC_Gram_pos_log10", ["MIC_Gram_pos"]),
     "MIC Gram-": ("MIC_Gram_neg_log10", ["MIC_Gram_neg"]),
@@ -23,11 +22,9 @@ REGRESSION_TARGETS = {
     "SI Gram-": ("SI_neg_log10", ["MIC_Gram_neg", "HC50"]),
 }
 
-
-# ---------- classification ----------
-
+# classification
 def make_classifiers():
-    # new models for every fold, so nothing is carried over between folds
+    # create a fresh model for each fold
     return {
         "logistic regression": lambda: make_pipeline(
             StandardScaler(), LogisticRegression(max_iter=1000)),
@@ -35,16 +32,15 @@ def make_classifiers():
             n_estimators=100, min_samples_leaf=3, n_jobs=-1, random_state=random_seed),
     }
 
-
 def cross_validate_classifier(df, feature_cols, label_col, make_model, n_splits=5):
-    # cross-validation where whole groups stay together (no cluster in train and validation)
+    # keep groups intact across folds
     X = df[feature_cols].values
     y = df[label_col].astype(int).values
     groups = df["group_id"].values
 
     aucs, auprcs = [], []
     for train_idx, val_idx in GroupKFold(n_splits=n_splits).split(X, y, groups):
-        # a fold with one class only cannot be scored
+        # skip folds with only one class
         if len(set(y[val_idx])) < 2:
             continue
         model = make_model()
@@ -52,11 +48,10 @@ def cross_validate_classifier(df, feature_cols, label_col, make_model, n_splits=
         p = model.predict_proba(X[val_idx])[:, 1]
         aucs.append(roc_auc_score(y[val_idx], p))
         auprcs.append(average_precision_score(y[val_idx], p))
-    # no fold could be scored (too few peptides of one class)
+    # no valid folds
     if not aucs:
         return np.nan, np.nan, np.nan, np.nan
     return np.mean(aucs), np.std(aucs), np.mean(auprcs), np.std(auprcs)
-
 
 def run_classification_task(task_name, df, label_col, feature_sets, models):
     positive_rate = df[label_col].astype(int).mean()
@@ -85,11 +80,9 @@ def run_classification_task(task_name, df, label_col, feature_sets, models):
           .to_string(index=False))
     return result
 
-
-# ---------- regression ----------
-
+# regression
 def make_regressors():
-    # every model with the name of its sample weight argument
+    # return each model with its sample weight argument
     return {
         "ridge": (lambda: make_pipeline(StandardScaler(), Ridge(alpha=1.0)),
                   "ridge__sample_weight"),
@@ -101,11 +94,9 @@ def make_regressors():
 
 def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_model,
                              weight_arg, n_splits=5, train_ok=None, eval_ok=None):
-    # cross-validation where whole groups stay together
-    # the models train on all labels with weights, the scores are given twice:
-    # on all validation peptides and on the ones without a censored measurement
-    # train_ok and eval_ok (arrays of True/False) can leave some peptides out of the training
-    # or out of the scoring, e.g. to compare different cuts of the extreme values on the same peptides
+    # keep groups intact across folds
+    # train with weighted labels; score all and uncensored validation peptides
+    # train_ok and eval_ok can exclude selected rows from training or scoring
     X = df[feature_cols].values
     y = df[y_col].values
     w = weight.values
@@ -126,7 +117,7 @@ def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_mod
         for name, mask in (("all", base),
                            ("exact only", base & (c[val_idx] == 0))):
             y_true = y[val_idx][mask]
-            # too few peptides or all the same value, nothing to score
+            # skip small or constant validation subsets
             if mask.sum() < 5 or np.std(y_true) == 0:
                 continue
             y_pred = pred[mask]
@@ -138,7 +129,7 @@ def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_mod
 
     result = {}
     for name, rows in scores.items():
-        # no fold could be scored (too few peptides without a censored measurement)
+        # no valid folds
         if not rows:
             result[name] = {k: np.nan for k in ("r2", "r2_sd", "rmse", "rmse_mean_model",
                                                 "spearman", "spearman_sd")}
@@ -152,7 +143,6 @@ def cross_validate_regressor(df, feature_cols, y_col, weight, censored, make_mod
             "spearman": arr[:, 3].mean(), "spearman_sd": arr[:, 3].std(),
         }
     return result
-
 
 def run_regression_target(target_name, y_col, df, heads, feature_sets, models,
                           train_ok=None, eval_ok=None):

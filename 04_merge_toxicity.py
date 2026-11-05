@@ -1,12 +1,10 @@
+# merges the HC50 of DBAASP and Hemolytik into one table
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 import pandas as pd
-
 from config import out_dir
 
 out_dir.mkdir(parents=True, exist_ok=True)
-
 
 def main():
     # load hc50 from dbaasp and from hemolytik

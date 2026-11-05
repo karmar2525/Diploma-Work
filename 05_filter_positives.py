@@ -1,19 +1,16 @@
+# keeps the positives with standard amino acids and a length of 5 to 100 aa, writes the fasta for cd-hit
+
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 import pandas as pd
-
 from config import out_dir, short_len_max
 from utils import hamming_le1
 
 out_dir.mkdir(parents=True, exist_ok=True)
 
-
 def build_micro_clusters(seqs):
-    # cd-hit skips short sequences so i group them here
-    # same length and max 1 different position (hamming <= 1)
-    # linking works through neighbours (a~b and b~c is one group)
-    # a sequence without neighbours gets its own id
+    # group short sequences skipped by ccd-hit(same length, hamming distance <= 1)
+    # merge connected neighbours, sequences without neighbours get their own id
     parent = {s: s for s in seqs}
 
     def find(x):

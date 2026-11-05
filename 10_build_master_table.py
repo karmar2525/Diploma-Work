@@ -2,17 +2,16 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import random
-
 import numpy as np
 import pandas as pd
 from Bio.SeqUtils.ProtParam import ProteinAnalysis
-
-from config import out_dir, short_len_max, test_fraction, random_seed, amp_neg_ratios
-from utils import match_negatives_by_length
+from config import (out_dir, short_len_max, test_fraction, random_seed, amp_neg_ratios,
+                    group_identity, matched_negative_features)
+from utils import match_negatives_by_length, match_negatives_by_properties
 
 out_dir.mkdir(parents=True, exist_ok=True)
 
-# columns from the supervisor's table first, then the labels, then the rest
+# output columns: main fields, targets and metadata
 MAIN_COLS = [
     "ID_Peptide", "sequence", "length", "label", "group_id", "split",
     "charge_net", "gravy", "frac_KR",
@@ -20,6 +19,7 @@ MAIN_COLS = [
     "SI_pos_log10", "SI_neg_log10",
     "MIC_Calbicans_log10", "Toxic", "Antifungal_Calbicans",
     "Strong_AMP", "HC50_human_log10", "HC50_human_exact_log10",
+    "Active_Gram_pos", "Active_Gram_neg", "Toxic_human", "Active_fungal", "MIC_best_log10",
 ]
 
 HEADS = ["MIC_Gram_pos", "MIC_Gram_neg", "MIC_fungal", "MIC_Calbicans", "HC50"]
@@ -30,19 +30,18 @@ TARGET_EXTRA_COLS = (
     + ["HC50_human_exact_count"]
 )
 
-# 1 = the row is in the amp module (strong amps and negatives matched to their lengths)
-AMP_SET_COLS = [f"amp_set_1to{r:g}" for r in amp_neg_ratios]
+# rows included in the AMP classification module
+AMP_SET_COLS = [f"amp_set_1to{r:g}" for r in amp_neg_ratios] + ["amp_set_matched"]
 
 OTHER_COLS = [
     "seq_id", "Cluster_ID_40", "Cluster_ID_50", "Cluster_ID_70", "Micro_Cluster",
-    "N_Sources", "APD6_verified", "source_dbs",
+    "N_Sources", "APD6_verified", "source_dbs", "Identity_Group",
     "Parent_UniProt_ID", "Window_Start", "Window_End",
     "Subcellular_Location", "Biological_Process",
 ]
 
-
 def parse_clstr(clstr_path):
-    # read the cd-hit .clstr file, every sequence id gets its cluster
+    # map each sequence id to its cd-hit cluster
     seq_to_cluster = {}
     current_cluster = None
 
@@ -59,9 +58,8 @@ def parse_clstr(clstr_path):
 
     return seq_to_cluster
 
-
 def physchem(seq):
-    # net charge at pH 7, gravy and the fraction of K and R
+    # calculate charge, hydrophobicity and K/R fraction
     try:
         pa = ProteinAnalysis(seq)
         charge = pa.charge_at_pH(7.0)
@@ -71,9 +69,11 @@ def physchem(seq):
     frac_kr = (seq.count("K") + seq.count("R")) / len(seq)
     return charge, gravy, frac_kr
 
-
 def positive_group(row):
-    # amp with 11 aa or more: cd-hit cluster at 40%, amp with 10 aa or less: micro-cluster
+    # use identity groups when available
+    # otherwise use cd-hit or micro-clusters
+    if isinstance(row["Identity_Group"], str):
+        return row["Identity_Group"]
     has_cd = isinstance(row["Cluster_ID_40"], str)
     has_micro = isinstance(row["Micro_Cluster"], str)
     if row["length"] > short_len_max and has_cd:
@@ -84,47 +84,122 @@ def positive_group(row):
         return row["Cluster_ID_40"]
     return f"singleton_{row['ID_Peptide']}"
 
-
 def make_peptide_id(seq_id):
     return seq_id.replace(":", "_").replace("|", "_")
 
+# number of candidate group orders for the positive split
+SPLIT_TRIES = 500
 
-def assign_split(master):
-    # split by group_id, separately for each class, so no cluster lands on both sides
-    # a group that would go over the target by more than 20% stays in dev
-    rng = random.Random(random_seed)
-    master["split"] = "dev"
+def ks_distance(a, b):
+    # KS distance between length distributions
+    top = int(max(a.max(), b.max())) + 1
+    ca = np.cumsum(np.bincount(a, minlength=top)) / len(a)
+    cb = np.cumsum(np.bincount(b, minlength=top)) / len(b)
+    return float(np.abs(ca - cb).max())
 
-    for label in (1, 0):
-        sub = master[master.label == label]
-        sizes = sub.groupby("group_id").size()
-        groups = sorted(sizes.index)
-        rng.shuffle(groups)
+def split_positives(pos):
+    # choose positive groups for the test split
+    # avoid groups that exceed the target by over 20%
+    # test many group orders to avoid length imbalance
 
-        target = test_fraction * len(sub)
-        test_groups = set()
+    # choose the best balance across module datasets
+    # use lengths, groups and module membership only
+
+    names = sorted(pos["group_id"].unique())
+    codes = pos["group_id"].map({name: i for i, name in enumerate(names)}).values
+    sizes = np.bincount(codes)
+    lengths = pos["length"].values.astype(int)
+    subsets = {
+        "all AMPs": np.ones(len(pos), dtype=bool),
+        "strong AMPs": (pos["Strong_AMP"] == 1).values,
+        "human HC50": pos["HC50_human_log10"].notna().values,
+        "Gram-positive": pos["Active_Gram_pos"].notna().values,
+        "Gram-negative": pos["Active_Gram_neg"].notna().values,
+        "fungal": pos["Active_fungal"].notna().values,
+    }
+    target = test_fraction * len(pos)
+
+    def candidate(seed):
+        order = np.random.RandomState(seed).permutation(len(names))
+        is_test = np.zeros(len(names), dtype=bool)
         total = 0
-        for g in groups:
+        for g in order:
             if total >= target:
                 break
             if total + sizes[g] > target * 1.2:
                 continue
-            test_groups.add(g)
+            is_test[g] = True
             total += sizes[g]
+        return is_test
 
-        mask = (master.label == label) & master.group_id.isin(test_groups)
-        master.loc[mask, "split"] = "final_test"
+    def evaluate(is_test):
+        row_test = is_test[codes]
+        parts = {}
+        for name, mask in subsets.items():
+            in_test, in_dev = mask & row_test, mask & ~row_test
+            distance = ks_distance(lengths[in_dev], lengths[in_test]) if in_test.any() and in_dev.any() else 1.0
+            parts[name] = (distance, in_test.sum() / mask.sum())
+        score = sum(d + abs(share - test_fraction) for d, share in parts.values())
+        return score, parts
 
+    first_score, first_parts = evaluate(candidate(0))
+    best_seed, best_score, best_parts = 0, first_score, first_parts
+    for seed in range(1, SPLIT_TRIES):
+        score, parts = evaluate(candidate(seed))
+        if score < best_score:
+            best_seed, best_score, best_parts = seed, score, parts
+
+    table = pd.DataFrame({
+        "KS distance, a random order": {k: v[0] for k, v in first_parts.items()},
+        "KS distance, chosen": {k: v[0] for k, v in best_parts.items()},
+        "test share, a random order": {k: v[1] for k, v in first_parts.items()},
+        "test share, chosen": {k: v[1] for k, v in best_parts.items()},
+    })
+    print(f"\nsplit of the positives: the best of {SPLIT_TRIES} random orders of the groups "
+          f"(number {best_seed}), length of the test set against dev:")
+    print(table.round(3).to_string())
+    return candidate(best_seed)[codes]
+
+def assign_split(master):
+    # split each class by group_id to prevent leakage
+    master["split"] = "dev"
+
+    # split positive groups using the optimized order
+    pos_index = master.index[master.label == 1]
+    in_test = split_positives(master.loc[pos_index])
+    master.loc[pos_index[in_test], "split"] = "final_test"
+
+    # split negative protein groups randomly
+    rng = random.Random(random_seed)
+    sub = master[master.label == 0]
+    sizes = sub.groupby("group_id").size()
+    groups = sorted(sizes.index)
+    rng.shuffle(groups)
+    target = test_fraction * len(sub)
+    test_groups = set()
+    total = 0
+    for g in groups:
+        if total >= target:
+            break
+        if total + sizes[g] > target * 1.2:
+            continue
+        test_groups.add(g)
+        total += sizes[g]
+    master.loc[(master.label == 0) & master.group_id.isin(test_groups), "split"] = "final_test"
 
 def add_amp_sets(master):
-    # amp module: strong amps (mic up to the limit) and negatives with the same length distribution
-    # the other amps (no mic, or only a weak one) are in neither class
-    # the negatives are matched inside every split, so dev and the test set both keep the ratio
+    # include strong AMPs and length-matched negatives
+    # exclude other AMPs
+    # match negatives separately in dev and test
     strong = (master.label == 1) & (master["Strong_AMP"] == 1)
     for r in amp_neg_ratios:
         col = f"amp_set_1to{r:g}"
         master[col] = 0
         master.loc[strong, col] = 1
+
+    # harder negatives are matched by length and physicochemical properties
+    master["amp_set_matched"] = 0
+    master.loc[strong, "amp_set_matched"] = 1
 
     for split in ("dev", "final_test"):
         print(f"\nmatching negatives in {split}:")
@@ -134,6 +209,11 @@ def add_amp_sets(master):
         for r in amp_neg_ratios:
             master.loc[chosen[r], f"amp_set_1to{r:g}"] = 1
 
+        positives = master[strong & (master.split == split)]
+        matched, missing = match_negatives_by_properties(negatives, positives, matched_negative_features)
+        master.loc[matched, "amp_set_matched"] = 1
+        print(f"matched by {matched_negative_features}: {len(matched)} negatives for "
+              f"{len(positives)} positives" + (f", {missing} without a partner" if missing else ""))
 
 def main():
     print("loading data...")
@@ -141,22 +221,36 @@ def main():
     neg = pd.read_csv(out_dir / "negatives_filtered.csv")
     targets = pd.read_csv(out_dir / "targets_table.csv")
 
-    # cluster ids from cd-hit for the positives
+    # load positive cd-hit cluster ids
     print("parsing cd-hit clusters...")
     for thr in (40, 50, 70):
         clstr = parse_clstr(out_dir / f"positives_cdhit{thr}.fasta.clstr")
         pos[f"Cluster_ID_{thr}"] = pos["seq_id"].map(clstr)
 
-    # positives
+    # use sequence-identity groups when available
+    groups_path = out_dir / "positive_groups.csv"
+    pos["Identity_Group"] = np.nan
+    if groups_path.exists():
+        column = f"group_{round(group_identity * 100)}"
+        groups = pd.read_csv(groups_path)
+        if column not in groups.columns:
+            sys.exit(f"there is no column {column} in positive_groups.csv, "
+                     f"group_identity in config.py must be 0.4, 0.5 or 0.6")
+        pos["Identity_Group"] = pos["seq_id"].map(dict(zip(groups["seq_id"], groups[column])))
+        print(f"groups of the positives: identity graph, threshold {group_identity}")
+    else:
+        print("groups of the positives: cd-hit clusters (run 20_regroup_positives.py for the identity groups)")
+
+    # prepare positive peptides
     pos_table = pos.merge(targets, on="sequence", how="left")
     pos_table["ID_Peptide"] = pos_table["seq_id"].apply(make_peptide_id)
     pos_table["group_id"] = pos_table.apply(positive_group, axis=1)
 
-    # negatives, group_id is the protein they were cut from
+    # prepare negatives; group_id identifies the source protein
     neg_table = neg.copy()
     neg_table["ID_Peptide"] = "nonAMP_" + neg_table["Parent_UniProt_ID"].astype(str)
 
-    # if one protein gave more windows add the window position to the id
+    # distinguish multiple windows from one protein
     dup = neg_table["ID_Peptide"].duplicated(keep=False)
     if dup.any():
         suffix = ("_" + neg_table["Window_Start"].astype(str)
@@ -166,7 +260,7 @@ def main():
 
     master = pd.concat([pos_table, neg_table], ignore_index=True)
 
-    # physicochemical features for both classes
+    # calculate features for both classes
     feats = master["sequence"].apply(physchem)
     master["charge_net"] = feats.apply(lambda t: t[0])
     master["gravy"] = feats.apply(lambda t: t[1])
@@ -175,12 +269,12 @@ def main():
     assign_split(master)
     add_amp_sets(master)
 
-    # unify the columns
+    # arrange output columns
     all_cols = MAIN_COLS + TARGET_EXTRA_COLS + AMP_SET_COLS + OTHER_COLS
     master = master.reindex(columns=all_cols)
     master.to_csv(out_dir / "master_table.csv", index=False)
 
-    # control report
+    # print validation report
     print(f"\nmaster table saved: {len(master)} rows")
     print(f"positives: {(master.label == 1).sum()}")
     print(f"negatives: {(master.label == 0).sum()}")
@@ -201,7 +295,7 @@ def main():
     print("\nsplit (rows):")
     print(master.groupby(["label", "split"]).size().unstack(fill_value=0).to_string())
 
-    # no group_id may be in both sets
+    # check for group leakage
     split_per_group = master.groupby("group_id")["split"].nunique()
     print(f"\ngroups in both sets: {int((split_per_group > 1).sum())}")
 
@@ -211,7 +305,8 @@ def main():
     print(master.groupby("split")[reg_cols].count().to_string())
 
     print("\nclassification labels by split (0 / 1):")
-    for col in ["Toxic", "Antifungal_Calbicans"]:
+    for col in ["Toxic", "Toxic_human", "Antifungal_Calbicans", "Active_Gram_pos", "Active_Gram_neg",
+                "Active_fungal"]:
         print(col)
         print(master.groupby("split")[col].value_counts().unstack(fill_value=0).to_string())
 
@@ -226,11 +321,18 @@ def main():
         print(f"median length: AMP {sub[sub.label == 1].length.median():g}, "
               f"non-AMP {sub[sub.label == 0].length.median():g}")
 
+    print("\nmeans of the matched properties (dev part), the matched negatives should be close to the AMPs:")
+    dev_rows = master[master.split == "dev"]
+    means = {
+        "strong AMPs": dev_rows[(dev_rows.label == 1) & (dev_rows.Strong_AMP == 1)],
+        "negatives, same lengths": dev_rows[(dev_rows.label == 0) & (dev_rows[f"amp_set_1to{amp_neg_ratios[0]:g}"] == 1)],
+        "negatives, matched": dev_rows[(dev_rows.label == 0) & (dev_rows.amp_set_matched == 1)],
+    }
+    print(pd.DataFrame({k: v[matched_negative_features].mean() for k, v in means.items()}).T.round(2).to_string())
     print("\nhc50 module (human erythrocytes), labeled peptides by split:")
     print(master.groupby("split")[["HC50_human_log10", "HC50_human_exact_log10"]].count().to_string())
 
     print(f"\nsaved: {out_dir / 'master_table.csv'}")
-
 
 if __name__ == "__main__":
     main()

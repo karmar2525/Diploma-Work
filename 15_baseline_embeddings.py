@@ -1,3 +1,4 @@
+# baselines on the ESM-2 embeddings (older labels)
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -7,7 +8,6 @@ from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-
 from config import out_dir, random_seed, esm_model_name
 from evaluation import REGRESSION_TARGETS, run_classification_task, run_regression_target
 from utils import add_composition, load_embeddings, FEATURE_SETS
@@ -15,10 +15,7 @@ from utils import add_composition, load_embeddings, FEATURE_SETS
 # name of the model, used in the file names
 TAG = esm_model_name.split("/")[-1]
 
-# the same cross-validation as in 12 and 13, but with the ESM-2 embeddings as features
-# the hand-made features are in the table too, so both can be compared with the same models
-
-
+# same cross-validation as 12 and 13, using ESM-2 embeddings and hand-made features for comparison
 def make_classifiers():
     # fixed settings, nothing is tuned on the validation data
     return {
@@ -27,7 +24,6 @@ def make_classifiers():
         "random forest": lambda: RandomForestClassifier(
             n_estimators=100, min_samples_leaf=3, n_jobs=-1, random_state=random_seed),
     }
-
 
 def make_regressors():
     # ridge picks its strength by its own internal cross-validation on the training part
@@ -41,7 +37,6 @@ def make_regressors():
             random_state=random_seed),
             "sample_weight"),
     }
-
 
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
@@ -91,7 +86,6 @@ def main():
     print("\nrmse_mean_model is the error of always predicting the mean of the training labels")
     print(f"saved: {out_dir / f'embedding_classification_results_{TAG}.csv'}")
     print(f"saved: {out_dir / f'embedding_regression_results_{TAG}.csv'}")
-
 
 if __name__ == "__main__":
     main()

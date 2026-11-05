@@ -5,12 +5,10 @@ import runpy
 import shutil
 import subprocess
 from pathlib import Path
-
 from config import out_dir, neg_identity
 
 # cd-hit needs a word size (-n) that matches the identity threshold
 WORD_SIZE = {0.4: 2, 0.5: 3, 0.6: 4, 0.7: 5}
-
 
 def find_tool(name):
     # pycharm does not always see the PATH from the terminal so check the homebrew folders too
@@ -23,11 +21,9 @@ def find_tool(name):
             return str(candidate)
     sys.exit(f"{name} not found, install it with: brew install cd-hit")
 
-
 def run_cmd(cmd):
     print(" ".join(cmd))
     subprocess.run(cmd, check=True)
-
 
 def cdhit_positives():
     # cluster the positives at 40, 50 and 70% identity
@@ -40,7 +36,6 @@ def cdhit_positives():
             "-c", str(thr), "-n", str(WORD_SIZE[thr]), "-d", "0",
         ])
 
-
 def cdhit_negatives():
     # remove negatives that are too similar to any positive
     tool = find_tool("cd-hit-2d")
@@ -51,7 +46,6 @@ def cdhit_negatives():
         "-o", str(out_dir / "negatives_clean.fasta"),
         "-c", str(neg_identity), "-n", str(WORD_SIZE[neg_identity]), "-d", "0",
     ])
-
 
 # the order matters, every step reads files from the previous ones
 steps = [
@@ -66,6 +60,7 @@ steps = [
     cdhit_negatives,
     "08_filter_negatives.py",
     "09_build_labels.py",
+    "20_regroup_positives.py",
     "10_build_master_table.py",
     "11_conversion_audit.py",
 ]
@@ -73,7 +68,7 @@ steps = [
 if __name__ == "__main__":
     for step in steps:
         name = step if isinstance(step, str) else step.__name__
-        print(f"\n--- {name} ---\n")
+        print(f"\n {name} \n")
         if isinstance(step, str):
             runpy.run_path(step, run_name="__main__")
         else:

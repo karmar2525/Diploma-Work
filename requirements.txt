@@ -11,3 +11,4 @@ transformers>=4.30
 
 # only for 18_finetune.py --mode lora
 # peft>=0.7
+umap-learn>=0.5

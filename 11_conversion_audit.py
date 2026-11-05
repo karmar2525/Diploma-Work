@@ -1,11 +1,8 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 import pandas as pd
-
 from config import out_dir, random_seed
 from utils import molecular_weight
-
 
 def main():
     # load the raw mic data
@@ -17,9 +14,7 @@ def main():
     # 10 random examples
     samples = mic_um.sample(n=min(10, len(mic_um)), random_state=random_seed)
 
-    print("=" * 80)
-    print("EXAMPLES OF THE CONVERSION µM -> µg/ml FOR MANUAL CHECK")
-    print("=" * 80)
+    print("examples of the conversion µM -> µg/ml for a manual check")
     print()
     print("Source of the formula:")
     print("  Standard conversion between molar and mass concentration used in biochemistry.")
@@ -28,7 +23,6 @@ def main():
     print("  W.H. Freeman and Company, New York. ISBN: 0-7167-4684-0")
     print("  Chapter 2: Biochemical Evolution.")
     print()
-    print("-" * 80)
 
     # recalculate every example by hand and compare with the result from the code
     rows = []
@@ -65,7 +59,6 @@ def main():
     df_full = pd.concat([df, source_info], ignore_index=True)
     df_full.to_csv(out_dir / "conversion_audit.csv", index=False)
     print(f"saved: {out_dir / 'conversion_audit.csv'}")
-
 
 if __name__ == "__main__":
     main()

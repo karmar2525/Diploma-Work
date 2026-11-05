@@ -1,12 +1,11 @@
+# baseline classifiers on the hand-made features (older labels)
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pandas as pd
-
 from config import out_dir
 from evaluation import make_classifiers, run_classification_task
 from utils import add_composition, FEATURE_SETS
-
 
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)

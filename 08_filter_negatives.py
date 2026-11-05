@@ -1,14 +1,13 @@
+# keeps the negatives that are not similar to any positive
+
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pandas as pd
 from Bio import SeqIO
-
 from config import out_dir, short_len_max
 from utils import hamming_le1, length_bin, plot_length_distribution
-
 out_dir.mkdir(parents=True, exist_ok=True)
-
 
 def main():
     neg = pd.read_csv(out_dir / "negatives_raw.csv")

@@ -13,7 +13,6 @@ from utils import hamming_le1, length_bin, plot_length_distribution
 # thresholds to compare, the pipeline files are not touched
 THRESHOLDS = (0.4, 0.5, 0.6)
 
-
 def main():
     neg = pd.read_csv(out_dir / "negatives_raw.csv")
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
@@ -81,7 +80,6 @@ def main():
     print(summary.to_string(index=False))
     print(f"\nsaved: {out_dir / 'threshold_comparison.csv'}")
     print("saved plots: length_distribution_threshold_40.png, _50.png, _60.png")
-
 
 if __name__ == "__main__":
     main()

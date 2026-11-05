@@ -1,3 +1,4 @@
+# reads the HC50 measurements of Hemolytik 2.0
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -17,20 +18,15 @@ UNIT = r"(µM|μM|uM|µg/ml|μg/ml|ug/ml|mg/ml|mg/l|nM|mM)"
 NUM = r"(\d+(?:\.\d+)?)"
 OP = r"([<>≤≥~]?)"
 
-# e.g. "LC50 = 1.4±0.2 µM", "LC50 >200 µM", "IC50 >>100 µM"
-# IC50 and LD50 are treated like LC50 because here they describe lysis of erythrocytes
 RE_LC50 = re.compile(
     rf"^\s*(?:LC50|HC50|EC50|IC50|LD50)\s*(=|[<>≤≥~]{{1,2}}=?)?\s*{NUM}(?:\s*±\s*[\d.]+)?\s*{UNIT}",
     re.IGNORECASE)
 
-# e.g. "0 % Hemolysis at 100 µM", "50 % Hemolysis at >10 µM (pH 7.4)", "<8 % Hemolysis at 150 µM",
-# "0-3% Hemolysis at 80 µg/ml", "0 ± 0 % Hemolysis at 256 µg/ml", "0.01 fractions Hemolysis at 0.5 µM"
 RE_PCT = re.compile(
     rf"^\s*{OP}\s*{NUM}(?:\s*[-–]\s*{NUM})?(?:\s*±\s*[\d.]+)?\s*(%|fractions?)\s*hemoly\w*"
     rf"\s*(?:at|@)\s*{OP}\s*{NUM}(?:\s*±\s*[\d.]+)?\s*{UNIT}",
     re.IGNORECASE)
 
-# e.g. "No Hemolysis at 10 µM (non-hemolytic)"
 RE_NONE = re.compile(
     rf"^\s*no\s+hemoly\w*\s*(?:at|@)\s*{OP}\s*{NUM}\s*{UNIT}",
     re.IGNORECASE)
@@ -55,7 +51,7 @@ def norm_unit(unit):
 def pct_to_censor(pct_op, pct, conc_op):
     # from the percent of hemolysis at a concentration decide what we know about HC50
     # "" = exact value, ">" = HC50 above the concentration, "<" = HC50 below it
-    # None = unclear entry, skip it
+    # None = unclear entry skip it
     if conc_op in (">", "≥"):
         return conc_op if pct <= 50 else None
     if conc_op in ("<", "≤"):
@@ -70,7 +66,7 @@ def pct_to_censor(pct_op, pct, conc_op):
 
 
 def parse_activity(text):
-    # returns (value, unit, censor) or None
+    # returns (value, unit, censor) or none
     if not isinstance(text, str):
         return None
     text = text.strip()
@@ -81,7 +77,7 @@ def parse_activity(text):
         op = CENSOR_MAP.get(m.group(1) or "", m.group(1) or "")
         return float(m.group(2)), norm_unit(m.group(3)), op
 
-    # "no hemolysis at ..." is 0%
+    # no hemolysis at
     m = RE_NONE.search(text)
     if m:
         conc_op, conc, unit = m.groups()

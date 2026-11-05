@@ -3,13 +3,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np
 import pandas as pd
-
 from config import out_dir, toxic_hc50_ugml, antifungal_mic_ugml, mic_active_ugml
 
 out_dir.mkdir(parents=True, exist_ok=True)
 
-# fungal genera for MIC_fungal, matched in the species name
-# slime mold is not here because it is not a fungus
+# fungal genera matched in species names
 FUNGAL_GENERA = [
     "candida", "aspergillus", "cryptococcus", "saccharomyces", "batrachochytrium",
     "botrytis", "fusarium", "trichosporon", "neurospora", "penicillium", "rhizopus",
@@ -23,9 +21,8 @@ FUNGAL_GENERA = [
     "hansenula", "wickerhamomyces", "nakaseomyces", "pneumocystis",
 ]
 
-# a peptide with 20 or more measurements gets the full weight
+# full weight from 20 measurements
 FULL_WEIGHT_N = 20
-
 
 def is_fungal(species):
     if not isinstance(species, str):
@@ -33,22 +30,16 @@ def is_fungal(species):
     s = species.lower()
     return any(g in s for g in FUNGAL_GENERA)
 
-
 def is_human_cell(value):
-    # "Human erythrocytes" in dbaasp, "Human" in hemolytik
+    # recognize human erythrocyte labels
     s = str(value).strip().lower().replace("erythrocytes", "").strip()
     return s == "human"
-
 
 def norm_seq(series):
     return series.astype(str).str.upper().str.strip()
 
-
 def interval_estimate(values, censors):
-    # one estimate of the true value from exact values and bounds (hc50 only)
-    # exact values win, the bounds are only used when there is no exact value
-    # a series like >12.5, >25, >50, >200 means the value is above 200, so the highest lower bound counts
-    # with a lower and an upper bound the estimate is the geometric middle between them
+    # prefer exact values; otherwise estimate from bounds
     values = np.asarray(values, dtype=float)
     censors = np.asarray(censors)
     lower = np.isin(censors, [">", "≥", ">="])
@@ -63,20 +54,18 @@ def interval_estimate(values, censors):
     if low is not None and high is not None:
         if low < high:
             return float(np.sqrt(low * high))
-        # the bounds contradict each other (different experiments), take the median of all
+        # conflicting bounds: use the median
         return float(np.median(values))
     return float(low if low is not None else high)
 
-
 def aggregate(raw, value_col, censor_col, prefix, use_bounds=False):
-    # median, log10, number of measurements, censoring flag and weight for one head
-    # values <= 0 are errors so they are dropped
+    # aggregate values, censoring and weights; drop non-positive values
     df = raw[raw[value_col].notna() & (raw[value_col] > 0)].copy()
     df["_cens"] = df[censor_col].fillna("").astype(str).str.strip() != ""
 
     g = df.groupby("sequence")
 
-    # the column is called median, with use_bounds it is the estimate from interval_estimate
+    # use interval estimates when requested
     if use_bounds:
         center = pd.Series({
             seq: interval_estimate(grp[value_col].values,
@@ -96,20 +85,23 @@ def aggregate(raw, value_col, censor_col, prefix, use_bounds=False):
         1.0, np.log1p(out[f"{prefix}_count"]) / np.log1p(FULL_WEIGHT_N))
     return out.reset_index()
 
-
-def class_labels(df, value_col, censor_col, threshold, name):
-    # label 1 (value below the threshold) or 0 (above it) for every peptide
-    # a censored measurement counts only if it decides
-    # e.g. ">100" with threshold 64 says the value is above, but ">30" says nothing
-    # a tie or no deciding measurement gives nan
+def class_labels(df, value_col, censor_col, threshold, name, inclusive=False):
+    # assign labels from exact and censored measurements; ties remain unlabeled
+    # inclusive selects < or <= as the positive threshold
     v = df[value_col]
     c = df[censor_col].fillna("").astype(str).str.strip()
     lower = c.isin(["<", "≤", "<="])
     upper = c.isin([">", "≥", ">="])
     exact = ~(lower | upper)
 
-    below = (exact & (v < threshold)) | (lower & (v <= threshold))
-    above = (exact & (v >= threshold)) | (upper & (v >= threshold))
+    if inclusive:
+        below = (exact | lower) & (v <= threshold)
+        # distinguish > from >= at the threshold
+        above = (exact & (v > threshold)) | ((c == ">") & (v >= threshold)) | \
+                (c.isin(["≥", ">="]) & (v > threshold))
+    else:
+        below = (exact & (v < threshold)) | (lower & (v <= threshold))
+        above = (exact & (v >= threshold)) | (upper & (v >= threshold))
 
     counts = pd.DataFrame({
         "sequence": df["sequence"], "below": below, "above": above,
@@ -120,20 +112,16 @@ def class_labels(df, value_col, censor_col, threshold, name):
     label[counts["above"] > counts["below"]] = 0.0
     return label.dropna().reset_index()
 
-
 def strong_amp_labels(mic, limit):
-    # 1 if the peptide has a mic up to the limit against any organism
-    # 0 if it has mic measurements but none that low, no row if it has no mic at all
-    # ">128" says nothing about being below the limit, "<2" and "2" do
+    # positive if any MIC meets the limit; unlabeled if no MIC exists
     valid = mic[mic["mic_ugml"].notna() & (mic["mic_ugml"] > 0)]
     c = valid["mic_censor"].fillna("").astype(str).str.strip()
     good = ~c.isin([">", "≥", ">="]) & (valid["mic_ugml"] <= limit)
     out = good.groupby(valid["sequence"]).any().astype(int).rename("Strong_AMP")
     return out.reset_index()
 
-
 def load_hc50_raw():
-    # hc50 measurements from dbaasp, and from hemolytik for sequences that dbaasp does not have
+    # combine dbaasp HC50 with missing sequences from hemolytik
     hc = pd.read_csv(out_dir / "hc50_raw.csv")
     hc["sequence"] = norm_seq(hc["sequence"])
     valid = hc["hc50_ugml"].notna() & (hc["hc50_ugml"] > 0)
@@ -150,13 +138,12 @@ def load_hc50_raw():
 
     return hc, len(dbaasp_seqs), n_hem_added
 
-
 def main():
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
     mic = pd.read_csv(out_dir / "mic_raw.csv")
     mic["sequence"] = norm_seq(mic["sequence"])
 
-    # mic heads: gram+, gram-, all fungi together and candida albicans alone
+    # MIC targets for bacteria and fungi
     mic_pos = aggregate(mic[mic.gram_type == "pos"], "mic_ugml", "mic_censor", "MIC_Gram_pos")
     mic_neg = aggregate(mic[mic.gram_type == "neg"], "mic_ugml", "mic_censor", "MIC_Gram_neg")
     mic_fun = aggregate(mic[mic["target_species"].apply(is_fungal)],
@@ -164,18 +151,17 @@ def main():
     calb_mask = mic["target_species"].astype(str).str.lower().str.contains("candida albicans")
     mic_calb = aggregate(mic[calb_mask], "mic_ugml", "mic_censor", "MIC_Calbicans")
 
-    # hc50 head (ug/ml)
+    # HC50 target
     hc, n_dbaasp, n_hem = load_hc50_raw()
     hc50 = aggregate(hc, "hc50_ugml", "hc50_censor", "HC50", use_bounds=True)
 
-    # 1 if all the measurements are on human erythrocytes
+    # flag peptides measured only on human cells
     hc["_human"] = hc["target_cell"].apply(is_human_cell)
     valid_hc = hc[hc.hc50_ugml.notna() & (hc.hc50_ugml > 0)]
     human_only = valid_hc.groupby("sequence")["_human"].all().astype(int).rename("HC50_human_only")
     hc50 = hc50.merge(human_only.reset_index(), on="sequence", how="left")
 
-    # hc50 on human erythrocytes only, for the hc50 module
-    # HC50_human_* uses the bounds too, HC50_human_exact_* only the exact values
+    # human-cell HC50 targets, with bounds and exact values separately
     human_hc = valid_hc[valid_hc["_human"]]
     hc50_human = aggregate(human_hc, "hc50_ugml", "hc50_censor", "HC50_human", use_bounds=True)
     c_human = human_hc["hc50_censor"].fillna("").astype(str).str.strip()
@@ -183,22 +169,41 @@ def main():
     hc50_exact = aggregate(exact_hc, "hc50_ugml", "hc50_censor", "HC50_human_exact")[
         ["sequence", "HC50_human_exact_log10", "HC50_human_exact_count"]]
 
-    # strong amps for the amp module
+    # strong AMP labels
     strong = strong_amp_labels(mic, mic_active_ugml)
 
-    # classification labels
+    # classification targets
     toxic = class_labels(valid_hc, "hc50_ugml", "hc50_censor", toxic_hc50_ugml, "Toxic")
+    # toxicity labels for human erythrocytes
+    toxic_human = class_labels(valid_hc[valid_hc["_human"]], "hc50_ugml", "hc50_censor",
+                               toxic_hc50_ugml, "Toxic_human")
     calb_valid = mic[calb_mask & mic.mic_ugml.notna() & (mic.mic_ugml > 0)]
     antifungal = class_labels(calb_valid, "mic_ugml", "mic_censor",
-                              antifungal_mic_ugml, "Antifungal_Calbicans")
+                              antifungal_mic_ugml, "Antifungal_Calbicans", inclusive=True)
 
-    # join everything to the positives
+    # activity labels for Gram-positive and Gram-negative bacteria
+    valid_mic = mic[mic.mic_ugml.notna() & (mic.mic_ugml > 0)]
+    active_pos = class_labels(valid_mic[valid_mic.gram_type == "pos"], "mic_ugml", "mic_censor",
+                              mic_active_ugml, "Active_Gram_pos", inclusive=True)
+    active_neg = class_labels(valid_mic[valid_mic.gram_type == "neg"], "mic_ugml", "mic_censor",
+                              mic_active_ugml, "Active_Gram_neg", inclusive=True)
+    # activity against any fungus
+    fungal_rows = valid_mic[valid_mic["target_species"].apply(is_fungal)]
+    active_fungal = class_labels(fungal_rows, "mic_ugml", "mic_censor",
+                                 mic_active_ugml, "Active_fungal", inclusive=True)
+
+    # lowest uncensored MIC across organisms
+    not_above = ~valid_mic["mic_censor"].fillna("").astype(str).str.strip().isin([">", "≥", ">="])
+    best = valid_mic[not_above].groupby("sequence")["mic_ugml"].min()
+    best_mic = np.log10(best).rename("MIC_best_log10").reset_index()
+
+    # merge targets into the positive dataset
     targets = pos[["sequence"]].copy()
-    for part in (mic_pos, mic_neg, mic_fun, mic_calb, hc50, toxic, antifungal,
-                 strong, hc50_human, hc50_exact):
+    for part in (mic_pos, mic_neg, mic_fun, mic_calb, hc50, toxic, toxic_human, antifungal,
+                 active_pos, active_neg, active_fungal, best_mic, strong, hc50_human, hc50_exact):
         targets = targets.merge(part, on="sequence", how="left")
 
-    # selectivity index
+    # selectivity indices
     targets["SI_pos_log10"] = targets["HC50_log10"] - targets["MIC_Gram_pos_log10"]
     targets["SI_neg_log10"] = targets["HC50_log10"] - targets["MIC_Gram_neg_log10"]
 
@@ -224,7 +229,11 @@ def main():
     print(f"\nclassification labels (HC50 < {toxic_hc50_ugml:g} ug/ml = toxic, "
           f"MIC <= {antifungal_mic_ugml:g} ug/ml = active against C. albicans)")
     for col, one, zero in [("Toxic", "toxic", "non-toxic"),
-                           ("Antifungal_Calbicans", "active", "inactive")]:
+                           ("Toxic_human", "toxic", "non-toxic"),
+                           ("Antifungal_Calbicans", "active", "inactive"),
+                           ("Active_Gram_pos", "active", "inactive"),
+                           ("Active_Gram_neg", "active", "inactive"),
+                           ("Active_fungal", "active", "inactive")]:
         n1 = int((targets[col] == 1).sum())
         n0 = int((targets[col] == 0).sum())
         unk = int(targets[col].isna().sum())
@@ -232,6 +241,7 @@ def main():
     n_hc_unlabeled = int((targets["HC50_median"].notna() & targets["Toxic"].isna()).sum())
     print(f"with hc50 but without a Toxic label (no deciding measurement): {n_hc_unlabeled}")
 
+    print(f"best MIC as a number: {int(targets['MIC_best_log10'].notna().sum())} peptides")
     n_strong = int((targets["Strong_AMP"] == 1).sum())
     n_weak = int((targets["Strong_AMP"] == 0).sum())
     n_no_mic = int(targets["Strong_AMP"].isna().sum())
@@ -240,9 +250,7 @@ def main():
     n_hum = int(targets["HC50_human_median"].notna().sum())
     n_hum_exact = int(targets["HC50_human_exact_log10"].notna().sum())
     print(f"hc50 on human erythrocytes: {n_hum} peptides, {n_hum_exact} with an exact value")
-
     print(f"\nsaved: {out_dir / 'targets_table.csv'}")
-
 
 if __name__ == "__main__":
     main()

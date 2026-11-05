@@ -2,13 +2,11 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import importlib.util
-
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-
 from config import out_dir
 
 BLUE, PINK = "#4c78b8", "#e377a8"
@@ -18,14 +16,11 @@ TRIM = 0.025        # share of the HC50 values cut from each end (0.025 = 2.5% l
 LOWER_CODES = ["<", "≤", "<="]    # the true value is below the number
 UPPER_CODES = [">", "≥", ">="]    # the true value is above the number
 
-
 def load_module(path):
-    # 09 has a name starting with a digit, so it cannot be imported with a normal import
     spec = importlib.util.spec_from_file_location("labels", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
 
 def human_peptides(hc, labels):
     # one row per peptide with a measurement on human erythrocytes
@@ -40,7 +35,6 @@ def human_peptides(hc, labels):
     d["log_hc50"] = np.log10(d["hc50"])
     return d
 
-
 def print_summary(name, d):
     n_exact = int(d.has_exact.sum())
     print(f"\n{name}: {len(d)} human peptides, {n_exact} with an exact value, "
@@ -50,7 +44,6 @@ def print_summary(name, d):
         kept = int(((values >= lo) & (values <= hi)).sum())
         print(f"  {TRIM * 100:g}% cut on {label}: {10 ** lo:.1f} to {10 ** hi:.1f} ug/ml, "
               f"{kept} of {len(values)} stay")
-
 
 def plot_species(hc, title, path):
     cells = hc["cell"].value_counts().head(8)
@@ -62,7 +55,6 @@ def plot_species(hc, title, path):
     plt.tight_layout()
     plt.savefig(path, dpi=300)
     plt.close()
-
 
 def plot_distribution(d, title, path):
     lo, hi = d["log_hc50"].quantile(TRIM), d["log_hc50"].quantile(1 - TRIM)
@@ -81,7 +73,6 @@ def plot_distribution(d, title, path):
     plt.savefig(path, dpi=300)
     plt.close()
 
-
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     labels = load_module(os.path.join(here, "09_build_labels.py"))
@@ -89,7 +80,7 @@ def main():
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
     pos_seqs = set(labels.norm_seq(pos["sequence"]))
 
-    # ---- hc50: all peptides with a measurement, and only those that are in our AMP set ----
+    # hc50: all peptides with a measurement, and only those that are in our AMP set
     hc_all, _, _ = labels.load_hc50_raw()
     hc_all = hc_all[hc_all.hc50_ugml.notna() & (hc_all.hc50_ugml > 0)].copy()
     hc_all["human"] = hc_all["target_cell"].apply(labels.is_human_cell)
@@ -121,12 +112,12 @@ def main():
     plot_distribution(d_all, "HC50 on human erythrocytes (all peptides)",
                       out_dir / "hc50_distribution_human_all.png")
 
-    # ---- mic: how many peptides are below the limit ----
+    # mic: how many peptides are below the limit
     mic = pd.read_csv(out_dir / "mic_raw.csv")
     mic["sequence"] = labels.norm_seq(mic["sequence"])
     mic = mic[mic.sequence.isin(pos_seqs) & mic.mic_ugml.notna() & (mic.mic_ugml > 0)].copy()
     c = mic["mic_censor"].fillna("").astype(str).str.strip()
-    is_upper = c.isin(UPPER_CODES)    # ">128" says nothing about being below the limit
+    is_upper = c.isin(UPPER_CODES)
 
     print(f"\n=== MIC ===\n{mic.sequence.nunique()} peptides with a measurement")
     for limit in (16, 25, 32, 64):
@@ -143,9 +134,7 @@ def main():
     print(f"  fungi:                  {g[fungal].sequence.nunique()}")
     both = set(g.sequence) & set(d_amp.sequence)
     print(f"  also with a human HC50: {len(both)}")
-
     print(f"\nsaved in {out_dir}: hc50_human_table.csv and the plots hc50_species*.png, hc50_distribution_human*.png")
-
 
 if __name__ == "__main__":
     main()

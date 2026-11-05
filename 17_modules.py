@@ -9,21 +9,20 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from config import (out_dir, random_seed, esm_model_name, hc50_trim, amp_neg_ratios,
-                    mic_active_ugml)
+                    mic_active_ugml, toxic_hc50_ugml)
 from evaluation import run_classification_task, run_regression_target
 from utils import add_composition, load_embeddings, FEATURE_SETS
 
 # name of the model, used in the file names
 TAG = esm_model_name.split("/")[-1]
 
-# three modules on the frozen ESM-2 embeddings, cross-validation on the dev part only
-# 1. amp: strong amps (mic up to the limit) against negatives with the same lengths
-# 2. hc50: the value of hc50 on human erythrocytes (regression)
-# 3. c albicans: active (mic up to the limit) or not, among the amps the frozen test set is not used here
+# three modules on frozen ESM-2 embeddings, with cross-validation on dev data only
+# 1. amp: strong amps vs length-matched negatives
+# 2. hc50: human erythrocyte toxicity prediction (regression)
+# 3. c albicans: active vs inactive amps
 
 # cuts of the extreme hc50 values that are compared (share cut from each end)
-TRIM_LEVELS = (0.0, 0.01, hc50_trim)
-
+TRIM_LEVELS = tuple(sorted({0.0, 0.01, hc50_trim}))
 
 def make_classifiers():
     # fixed settings, nothing is tuned on the validation data
@@ -33,7 +32,6 @@ def make_classifiers():
         "random forest": lambda: RandomForestClassifier(
             n_estimators=100, min_samples_leaf=3, n_jobs=-1, random_state=random_seed),
     }
-
 
 def make_regressors():
     # ridge picks its strength by its own internal cross-validation on the training part
@@ -47,11 +45,9 @@ def make_regressors():
             "sample_weight"),
     }
 
-
 def run_hc50_module(dev, feature_sets):
-    # two variants of the label: with the bounds (the estimate from interval_estimate in 09) and only the exact values
-    # for every cut the models train on the peptides inside the cut, but all of them are scored
-    # on the same peptides (the ones inside the cut of hc50_trim), so the scores can be compared
+    # labels with bounds (from interval_estimate in 09) or exact values only
+    # each cut trains on its own peptides, but all models are scored on the same hc50_trim peptides
     dev = dev.copy()
     dev["HC50_human_exact_weight"] = np.minimum(
         1.0, np.log1p(dev["HC50_human_exact_count"]) / np.log1p(20))
@@ -86,7 +82,6 @@ def run_hc50_module(dev, feature_sets):
             rows.extend(result)
     return rows
 
-
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     master = add_composition(master)
@@ -111,8 +106,7 @@ def main():
         "ESM-2 embedding + length + 3 physchem": emb_cols + extra,
     }
 
-    # module 1: amp vs non-amp
-    # the length alone is added as a check, it should stay close to 0.5
+    # module 1: amp vs non-amp; length-only check should stay near 0.5
     amp_sets = dict(feature_sets)
     amp_sets["length only"] = ["length"]
 
@@ -123,16 +117,57 @@ def main():
             f"module 1: AMP (MIC <= {mic_active_ugml:g}) vs non-AMP, 1:{r:g}",
             df, "label", amp_sets, make_classifiers()))
 
+    # same task with harder negatives matched for charge, hydrophobicity and K+R
+    # physchem features alone should be near 0.5 if matching worked
+    hard_sets = dict(amp_sets)
+    hard_sets["3 physchem"] = FEATURE_SETS["3 physchem"]
+    results.append(run_classification_task(
+        f"module 1, harder negatives (matched by length, charge, GRAVY and K+R), 1:1",
+        dev[dev["amp_set_matched"] == 1], "label", hard_sets, make_classifiers()))
+
+    # potency: strong (MIC <= limit) vs weak AMPs with known MIC
+    # both classes come from databases; length is used as a check
+    weak = dev[dev["Strong_AMP"].notna()]
+    results.append(run_classification_task(
+        f"strong (MIC <= {mic_active_ugml:g}) vs weak AMPs (MIC above it)",
+        weak, "Strong_AMP", hard_sets, make_classifiers()))
+
     # module 3: active against c. albicans
     df = dev[dev["Antifungal_Calbicans"].notna()]
     results.append(run_classification_task(
         f"module 3: active against C. albicans (MIC <= {mic_active_ugml:g})",
         df, "Antifungal_Calbicans", feature_sets, make_classifiers()))
 
+    # modules 3b and 3c: activity against Gram-positive and Gram-negative bacteria
+    # length and physchem features are used as checks
+    for column, name in (("Active_Gram_pos", "Gram-positive"), ("Active_Gram_neg", "Gram-negative")):
+        results.append(run_classification_task(
+            f"module 3: active against {name} bacteria (MIC <= {mic_active_ugml:g})",
+            dev[dev[column].notna()], column, hard_sets, make_classifiers()))
+
+    # module 3: active against any fungus (more peptides than C. albicans alone)
+    results.append(run_classification_task(
+        f"module 3: active against fungi (MIC <= {mic_active_ugml:g})",
+        dev[dev["Active_fungal"].notna()], "Active_fungal", hard_sets, make_classifiers()))
+
+    # hc50 classification: toxic below the human erythrocyte limit
+    # bounds are included, allowing more peptides to be used
+    results.append(run_classification_task(
+        f"HC50 on human erythrocytes as a classification: toxic (HC50 < {toxic_hc50_ugml:g} ug/ml)",
+        dev[dev["Toxic_human"].notna()], "Toxic_human", hard_sets, make_classifiers()))
+
     path = out_dir / f"modules_classification_results_{TAG}.csv"
     pd.concat(results, ignore_index=True).to_csv(path, index=False)
     print("\nauprc of a random model is the positive rate")
     print(f"saved: {path}")
+
+    # the range of the activity: the best MIC of a peptide as a number
+    mic_best = dev[dev["MIC_best_log10"].notna()].reset_index(drop=True)
+    mic_best["MIC_best_weight"] = 1.0
+    mic_best["MIC_best_any_censored"] = 0
+    best_rows = run_regression_target("best MIC (log10 ug/ml) of the AMPs that have a MIC", "MIC_best_log10",
+                                      mic_best, ["MIC_best"], feature_sets, make_regressors())
+    pd.DataFrame(best_rows).to_csv(out_dir / f"modules_mic_best_results_{TAG}.csv", index=False)
 
     # module 2: hc50 on human erythrocytes
     rows = run_hc50_module(dev, feature_sets)
@@ -140,7 +175,6 @@ def main():
     pd.DataFrame(rows).to_csv(path, index=False)
     print("\nrmse_mean_model is the error of always predicting the mean of the training labels")
     print(f"saved: {path}")
-
 
 if __name__ == "__main__":
     main()

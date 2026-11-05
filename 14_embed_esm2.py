@@ -1,16 +1,14 @@
+# ESM-2 embeddings of all the peptides: python 14_embed_esm2.py
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import time
-
 import numpy as np
 import pandas as pd
-
 from config import out_dir, esm_model_name, embed_batch_size, random_seed
 
 # number of peptides in the test run
 n_test = 200
-
 
 def pick_device(torch):
     # gpu if there is one, then the mac gpu, then the cpu
@@ -19,7 +17,6 @@ def pick_device(torch):
     if torch.backends.mps.is_available():
         return "mps"
     return "cpu"
-
 
 def make_esm_embedder(model_name):
     # load the model once, return a function that turns a list of sequences into vectors
@@ -48,7 +45,6 @@ def make_esm_embedder(model_name):
 
     return embed
 
-
 def embed_all(seqs, embed, batch_size):
     # sort by length so every batch has little padding, then put the vectors back in the original order
     order = np.argsort([len(s) for s in seqs], kind="stable")
@@ -67,13 +63,11 @@ def embed_all(seqs, embed, batch_size):
             print(f"{done} / {len(seqs)} sequences, {time.time() - start:.0f} s")
     return result
 
-
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", usecols=["ID_Peptide", "sequence"],
                          low_memory=False)
     n_total = len(master)
 
-    # "python 14_embed_esm2.py test" runs on a small sample to check that everything works
     test_mode = "test" in sys.argv[1:]
     if test_mode:
         master = master.sample(n=n_test, random_state=random_seed).reset_index(drop=True)
@@ -96,7 +90,6 @@ def main():
     path = out_dir / f"embeddings_{tag}{suffix}.npz"
     np.savez_compressed(path, ids=np.array(master["ID_Peptide"].tolist(), dtype=str), embeddings=embeddings)
     print(f"saved: {path}")
-
 
 if __name__ == "__main__":
     main()

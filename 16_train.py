@@ -1,9 +1,9 @@
+# a network with three outputs on the embeddings (an earlier experiment)
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import copy
 import time
-
 import numpy as np
 import pandas as pd
 import torch
@@ -59,9 +59,7 @@ def head_losses(logits, y, mask):
 
 
 def train_network(X, Y, M, groups, seed, max_epochs):
-    # X, Y and M are the training rows of one fold
-    # every head has its own early stopping: the small heads overfit after a few epochs,
-    # while the AMP head keeps improving, so one stopping point for all of them does not fit
+    # each head has its own early stopping because they overfit at different rates
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
 
@@ -128,14 +126,13 @@ def predict_per_head(model, best_state, X):
 
 
 def score(y_true, p):
-    # None if the validation fold has only one class
+    # none if the validation fold has only one class
     if len(set(y_true)) < 2:
         return None
     return roc_auc_score(y_true, p), average_precision_score(y_true, p)
 
 
 def main():
-    # "python 16_train_multitask.py test" runs one fold with a few epochs, to check that it works
     test_mode = "test" in sys.argv[1:]
 
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)

@@ -3,12 +3,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pandas as pd
 from Bio import SeqIO
-
 from config import data_dir, out_dir, positive_files, high_confidence_db
 from utils import clean_seq, is_valid_seq
 
 out_dir.mkdir(parents=True, exist_ok=True)
-
 
 def load_fasta(path):
     records = []
@@ -19,7 +17,6 @@ def load_fasta(path):
             continue
     return records
 
-
 def load_dbaasp_csv(path):
     # sequences are in the SEQUENCE column, ids in ID
     df = pd.read_csv(path)
@@ -29,7 +26,6 @@ def load_dbaasp_csv(path):
         rid = str(row["ID"]) if "ID" in df.columns else str(i)
         records.append((rid, seq))
     return records
-
 
 def load_campr4_csv(path):
     # this file sometimes needs latin1
@@ -45,7 +41,6 @@ def load_campr4_csv(path):
         rid = str(row.get("Camp_ID", i))
         records.append((rid, seq))
     return records
-
 
 def load_and_filter():
     comparison_rows = []
@@ -113,7 +108,6 @@ def load_and_filter():
 
     return comparison_rows, records_by_db
 
-
 def merge_across_databases(records_by_db):
     # one row per sequence, with the databases it comes from
     seq_to_databases = {}
@@ -143,7 +137,6 @@ def merge_across_databases(records_by_db):
 
     return pd.DataFrame(rows)
 
-
 def main():
     comparison_rows, records_by_db = load_and_filter()
 
@@ -159,7 +152,6 @@ def main():
     print(f"APD6_verified: {merged.APD6_verified.sum()}")
     print(f"saved: {out_dir / 'positives_merged.csv'}")
     print(f"saved: {out_dir / 'source_comparison.csv'}")
-
 
 if __name__ == "__main__":
     main()

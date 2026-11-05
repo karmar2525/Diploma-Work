@@ -5,3 +5,7 @@ __pycache__/
 .DS_Store
 amp_preprocessing/
 Bazy Danych/
+
+amp_preprocessing_backup/
+check_data.py
+check_sources.py
