@@ -9,13 +9,8 @@ from utils import clean_seq, is_valid_seq
 out_dir.mkdir(parents=True, exist_ok=True)
 
 def load_fasta(path):
-    records = []
-    for r in SeqIO.parse(str(path), "fasta"):
-        try:
-            records.append((r.id, str(r.seq)))
-        except UnicodeDecodeError:
-            continue
-    return records
+    # the sequence object is passed on, clean_seq counts the ones that cannot be decoded
+    return [(r.id, r.seq) for r in SeqIO.parse(str(path), "fasta")]
 
 def load_dbaasp_csv(path):
     # sequences are in the SEQUENCE column, ids in ID
