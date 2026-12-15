@@ -10,7 +10,7 @@ This repository contains the code of the bachelor's thesis "Application of Machi
 
 1. Install the packages: `pip install -r requirements.txt`
 
-2. Prepare the data. Either put the databases in a folder called `Bazy Danych`, next to the scripts, and run `python run_all.py` (this needs cd-hit, for example `brew install cd-hit`), or put the ready `master_table.csv` file into the `amp_preprocessing` folder. The databases were downloaded between June and October 2026, so newer versions may differ. [link to the data]
+2. Prepare the data. Either put the databases in a folder called `Bazy Danych`, next to the scripts, and run `python run_all.py` (this needs cd-hit, for example `brew install cd-hit`), or put the ready `master_table.csv` file into the `amp_preprocessing` folder. The databases were downloaded between June and October 2026, so newer versions may differ.
 
 3. Generate the ESM-2 embeddings: `python 14_embed_esm2.py`
 
