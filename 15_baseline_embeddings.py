@@ -1,4 +1,3 @@
-# baselines on the ESM-2 embeddings (older labels)
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -12,12 +11,9 @@ from config import out_dir, random_seed, esm_model_name
 from evaluation import REGRESSION_TARGETS, run_classification_task, run_regression_target
 from utils import add_composition, load_embeddings, FEATURE_SETS
 
-# name of the model, used in the file names
 TAG = esm_model_name.split("/")[-1]
 
-# same cross-validation as 12 and 13, using ESM-2 embeddings and hand-made features for comparison
 def make_classifiers():
-    # fixed settings, nothing is tuned on the validation data
     return {
         "logistic regression": lambda: make_pipeline(
             StandardScaler(), LogisticRegression(C=0.1, max_iter=2000)),
@@ -26,12 +22,10 @@ def make_classifiers():
     }
 
 def make_regressors():
-    # ridge picks its strength by its own internal cross-validation on the training part
     return {
         "ridge": (lambda: make_pipeline(
             StandardScaler(), RidgeCV(alphas=[1, 10, 100, 1000, 10000])),
             "ridgecv__sample_weight"),
-        # a third of the features per split, with all of them a forest on 320 numbers is slow
         "random forest": (lambda: RandomForestRegressor(
             n_estimators=100, min_samples_leaf=3, max_features=0.3, n_jobs=-1,
             random_state=random_seed),
@@ -42,11 +36,9 @@ def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     master = add_composition(master)
 
-    # only the dev part, the frozen test set is not used here
     dev = master[master["split"] == "dev"]
     print(f"dev rows: {len(dev)}")
 
-    # add the embeddings and check that every peptide has one
     emb = load_embeddings(out_dir / f"embeddings_{TAG}.npz")
     emb_cols = [c for c in emb.columns if c.startswith("emb_")]
     dev = dev.merge(emb, on="ID_Peptide", how="left")
@@ -62,7 +54,6 @@ def main():
         "ESM-2 embedding + length + 3 physchem": emb_cols + extra,
     }
 
-    # classification
     tasks = [
         ("AMP vs non-AMP", dev, "label"),
         ("toxic (amps with a Toxic label)", dev[dev["Toxic"].notna()], "Toxic"),
@@ -75,7 +66,6 @@ def main():
         out_dir / f"embedding_classification_results_{TAG}.csv", index=False)
     print("\nauprc of a random model is the positive rate")
 
-    # regression
     rows = []
     for target_name, (y_col, heads) in REGRESSION_TARGETS.items():
         df = dev[dev[y_col].notna()].copy()

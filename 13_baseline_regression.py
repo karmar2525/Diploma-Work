@@ -1,4 +1,3 @@
-# baseline regression on the hand-made features (older labels)
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -8,14 +7,12 @@ from config import out_dir
 from evaluation import REGRESSION_TARGETS, make_regressors, run_regression_target
 from utils import add_composition, FEATURE_SETS
 
-# only these two sets of features, the others make little sense for regression
 USED_SETS = ["3 physchem", "composition + length + 3 physchem"]
 
 def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     master = add_composition(master)
 
-    # only the dev part, the frozen test set is not used here
     dev = master[master["split"] == "dev"]
     print(f"dev rows: {len(dev)}")
 

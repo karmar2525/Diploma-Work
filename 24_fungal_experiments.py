@@ -16,26 +16,20 @@ from evaluation import run_classification_task
 from utils import (FEATURE_SETS, add_composition, load_embeddings, make_aligner,
                    sequence_identity)
 
-# separate fungal activity experiment with two classification tasks
-# compare peptide similarity and ESM-2 models (35M vs 650M)
-# run: python 24_fungal_experiments.py
-# skip the larger model: python 24_fungal_experiments.py --skip-big
 
 BIG_MODEL = "facebook/esm2_t33_650M_UR50D"
 BIG_BATCH = 8
 TASKS = [("C. albicans", "Antifungal_Calbicans"), ("any fungus", "Active_fungal")]
-SIMILAR = 0.4           # identity threshold for similar peptides
-SCORE_CUTOFF = 0.8      # prefilter used in 20_regroup_positives.py
+SIMILAR = 0.4
+SCORE_CUTOFF = 0.8
 
 def load_module(path):
-    # load a module whose filename starts with a number
     spec = importlib.util.spec_from_file_location("embed14", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 def make_classifiers():
-    # settings from 17_modules.py
     return {
         "logistic regression": lambda: make_pipeline(
             StandardScaler(), LogisticRegression(C=0.1, max_iter=2000)),
@@ -54,7 +48,6 @@ def describe(name, df, label_col, test_df):
           f"are in a group with others")
 
 def label_agreement(df, label_col):
-    # compare labels of similar peptides from different groups
     aligner = make_aligner()
     seqs = df["sequence"].tolist()
     y = df[label_col].astype(int).values
@@ -80,7 +73,6 @@ def label_agreement(df, label_col):
           f"by chance it would be {chance * 100:.0f}%")
 
 def big_embeddings(rows, skip):
-    # calculate and cache embeddings from the larger model
     if skip:
         return None
     tag = BIG_MODEL.split("/")[-1]
@@ -106,7 +98,6 @@ def main(argv=None):
     master = add_composition(master)
     tag = esm_model_name.split("/")[-1]
 
-    # load embeddings for all labeled peptides
     labeled = master[master[[col for _, col in TASKS]].notna().any(axis=1)]
     emb_small = load_embeddings(out_dir / f"embeddings_{tag}.npz").drop_duplicates("ID_Peptide")
     emb_big = big_embeddings(labeled, args.skip_big)

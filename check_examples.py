@@ -4,8 +4,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pandas as pd
 from config import out_dir, random_seed
 
-# prints the raw measurements behind a few labels, so they can be checked by hand
-# not a part of the pipeline, run it when you want to spot-check the data
 
 n_examples = 3
 
@@ -39,7 +37,6 @@ def main():
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     master = master[master["label"] == 1]
 
-    # hc50 from dbaasp, and from hemolytik only for sequences that dbaasp does not have (as in 09)
     dbaasp = pd.read_csv(out_dir / "hc50_raw.csv")
     dbaasp["sequence"] = norm(dbaasp["sequence"])
     hemolytik = pd.read_csv(out_dir / "hemolytik2_raw.csv")

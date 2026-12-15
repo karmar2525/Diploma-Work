@@ -1,4 +1,3 @@
-# reads the MIC and HC50 measurements of DBAASP
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,7 +20,6 @@ GRAM_NEG = ["escherichia", "pseudomonas", "klebsiella", "salmonella",
 
 
 def classify_gram(species):
-    # check the species name against the lists of genera
     if not isinstance(species, str):
         return None
     species_lower = species.lower()
@@ -35,7 +33,6 @@ def classify_gram(species):
 
 
 def summarize(values, prefix):
-    # median, min, max and count, nan if there are no measurements
     n = len(values)
     return {
         f"{prefix}_median": values.median() if n > 0 else np.nan,
@@ -48,18 +45,14 @@ def summarize(values, prefix):
 def build_mic_raw():
     mic = pd.read_csv(data_dir / dbaasp_mic_file)
 
-    # take only the MIC measurements
     mic_clean = mic[mic["Activity Measure"] == "MIC"].copy()
 
-    # split the value and the < or > sign
     mic_clean[["mic_value", "mic_censor"]] = mic_clean["Activity"].apply(
         lambda x: pd.Series(parse_concentration(x)))
 
-    # convert everything to ug/ml
     mic_clean["mic_ugml"] = mic_clean.apply(
         lambda r: convert_to_ugml(r["mic_value"], r["Unit"], r["Peptide Sequence"]), axis=1)
 
-    # gram type from the species name
     mic_clean["gram_type"] = mic_clean["Target Species"].apply(classify_gram)
 
     raw = mic_clean[["Peptide Sequence", "mic_value", "Unit", "mic_ugml",
@@ -67,7 +60,6 @@ def build_mic_raw():
     raw.columns = ["sequence", "mic_value_original", "unit_original",
                    "mic_ugml", "mic_censor", "target_species", "gram_type"]
 
-    # add the source column
     raw["source"] = "DBAASP"
 
     raw.to_csv(out_dir / "mic_raw.csv", index=False)
@@ -79,7 +71,6 @@ def build_mic_raw():
 
 
 def build_mic_aggregated(raw):
-    # one row per sequence
     result = []
 
     for seq, group in raw.groupby("sequence"):
@@ -100,7 +91,6 @@ def build_mic_aggregated(raw):
 def build_hc50_raw():
     hc = pd.read_csv(data_dir / dbaasp_hc50_file)
 
-    # take only erythrocytes and rows with 50% hemolysis
     is_erythrocyte = hc["Target Cell"].str.contains("erythrocyte", case=False, na=False)
     is_50_percent = (hc["Activity Measure for Lysis"].astype(str)
                      .str.contains(r"\b50%\s*Hemolysis", case=False, na=False)
@@ -108,7 +98,6 @@ def build_hc50_raw():
 
     hc50 = hc[is_erythrocyte & is_50_percent].copy()
 
-    # value and < or > sign, then ug/ml (same as for mic)
     hc50[["hc50_value", "hc50_censor"]] = hc50["Peptide Concentration"].apply(
         lambda x: pd.Series(parse_concentration(x)))
 
@@ -127,7 +116,6 @@ def build_hc50_raw():
 
 
 def build_hc50_aggregated(raw):
-    # one row per sequence
     result = []
 
     for seq, group in raw.groupby("sequence"):

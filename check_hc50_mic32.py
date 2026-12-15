@@ -10,11 +10,11 @@ import pandas as pd
 from config import out_dir
 
 BLUE, PINK = "#4c78b8", "#e377a8"
-MIC_LIMIT = 32.0    # ug/ml, a peptide counts as strongly active below this
-TRIM = 0.025        # share of the HC50 values cut from each end (0.025 = 2.5% low and 2.5% high)
+MIC_LIMIT = 32.0
+TRIM = 0.025
 
-LOWER_CODES = ["<", "≤", "<="]    # the true value is below the number
-UPPER_CODES = [">", "≥", ">="]    # the true value is above the number
+LOWER_CODES = ["<", "≤", "<="]
+UPPER_CODES = [">", "≥", ">="]
 
 def load_module(path):
     spec = importlib.util.spec_from_file_location("labels", path)
@@ -23,7 +23,6 @@ def load_module(path):
     return module
 
 def human_peptides(hc, labels):
-    # one row per peptide with a measurement on human erythrocytes
     rows = []
     for seq, grp in hc[hc.human].groupby("sequence"):
         cens = grp["hc50_censor"].fillna("").astype(str).str.strip().values
@@ -80,7 +79,6 @@ def main():
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
     pos_seqs = set(labels.norm_seq(pos["sequence"]))
 
-    # hc50: all peptides with a measurement, and only those that are in our AMP set
     hc_all, _, _ = labels.load_hc50_raw()
     hc_all = hc_all[hc_all.hc50_ugml.notna() & (hc_all.hc50_ugml > 0)].copy()
     hc_all["human"] = hc_all["target_cell"].apply(labels.is_human_cell)
@@ -99,7 +97,6 @@ def main():
     print_summary("our AMPs only", d_amp)
     print_summary("all peptides with an HC50", d_all)
 
-    # peptide level table for the hc50 module
     d_all["in_our_amps"] = d_all["sequence"].isin(pos_seqs)
     d_all.to_csv(out_dir / "hc50_human_table.csv", index=False)
 
@@ -112,7 +109,6 @@ def main():
     plot_distribution(d_all, "HC50 on human erythrocytes (all peptides)",
                       out_dir / "hc50_distribution_human_all.png")
 
-    # mic: how many peptides are below the limit
     mic = pd.read_csv(out_dir / "mic_raw.csv")
     mic["sequence"] = labels.norm_seq(mic["sequence"])
     mic = mic[mic.sequence.isin(pos_seqs) & mic.mic_ugml.notna() & (mic.mic_ugml > 0)].copy()

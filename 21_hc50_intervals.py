@@ -9,25 +9,19 @@ from sklearn.model_selection import GroupKFold
 from config import out_dir
 from utils import make_aligner, sequence_identity
 
-# human HC50 intervals and a leakage check for extra Hemolytik peptides
-# exact values become points; censored values remain bounds
-# extra peptides are excluded if >=60% identical to validation or test peptides
-# run: python 21_hc50_intervals.py
 
-SIMILAR = 0.6          # identity threshold for related peptides
-SCORE_CUTOFF = 0.8     # prefilter from 20_regroup_positives.py
-ABOVE = [">", "≥", ">="]    # lower bounds
-BELOW = ["<", "≤", "<="]    # upper bounds
+SIMILAR = 0.6
+SCORE_CUTOFF = 0.8
+ABOVE = [">", "≥", ">="]
+BELOW = ["<", "≤", "<="]
 
 def load_module(path):
-    # load a module whose filename starts with a digit
     spec = importlib.util.spec_from_file_location("labels", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 def human_intervals(hc):
-    # one interval per peptide
     rows = []
     for seq, grp in hc.groupby("sequence"):
         values = np.log10(grp["hc50_ugml"].values)
@@ -56,7 +50,6 @@ def human_intervals(hc):
     return pd.DataFrame(rows)
 
 def similar_pairs(extra_seqs, our_seqs):
-    # extra and existing peptides with identity >= SIMILAR
     aligner = make_aligner()
     pairs = []
     start = time.time()
@@ -64,7 +57,7 @@ def similar_pairs(extra_seqs, our_seqs):
         for j, b in enumerate(our_seqs):
             short, long_ = sorted((len(a), len(b)))
             if short < SIMILAR * long_:
-                continue    # length ratio sets the maximum possible identity
+                continue
             if aligner.score(a, b) / long_ < SCORE_CUTOFF:
                 continue
             identity = sequence_identity(aligner, a, b)
@@ -79,7 +72,6 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     labels = load_module(os.path.join(here, "09_build_labels.py"))
 
-    # human erythrocyte measurements
     hc, _, _ = labels.load_hc50_raw()
     hc = hc[hc.hc50_ugml.notna() & (hc.hc50_ugml > 0)].copy()
     hc = hc[hc["target_cell"].apply(labels.is_human_cell)]
@@ -89,7 +81,6 @@ def main():
     print(f"peptides with a measurement on human erythrocytes: {len(table) + n_contradiction}, "
           f"{n_contradiction} dropped because the bounds contradict each other")
 
-    # peptides already in our dataset, with split and group
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     ours = master[master["HC50_human_log10"].notna()][["sequence", "split", "group_id"]].drop_duplicates("sequence")
     table = table.merge(ours, on="sequence", how="left")
@@ -99,7 +90,6 @@ def main():
     print(pd.crosstab(table["kind"], table["in_our_amps"].map({True: "our AMPs", False: "extra (Hemolytik)"}))
           .to_string())
 
-    # check which extra peptides are related to ours
     extra = table[~table["in_our_amps"]].reset_index(drop=True)
     ours_table = table[table["in_our_amps"]].reset_index(drop=True)
     print(f"\nthe identity of {len(extra)} extra peptides to {len(ours_table)} of our peptides")
@@ -121,8 +111,6 @@ def main():
     print(f"  similar (>= {SIMILAR:.0%}) to at least one of our peptides: {len(similar_any)}")
     print(f"  similar to a peptide of the frozen test set (never usable): {len(similar_test)}")
 
-    # extra peptides available for training in each fold
-    # use the same rows and folds as in 17_modules.py
     dev = master[(master["split"] == "dev") & master["HC50_human_log10"].notna()].reset_index(drop=True)
     folds = GroupKFold(n_splits=5).split(np.zeros(len(dev)), dev["HC50_human_log10"].values,
                                          dev["group_id"].values)

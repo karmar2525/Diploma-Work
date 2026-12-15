@@ -1,5 +1,3 @@
-# keeps the positives with standard amino acids and a length of 5 to 100 aa, writes the fasta for cd-hit
-
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pandas as pd
@@ -9,8 +7,6 @@ from utils import hamming_le1
 out_dir.mkdir(parents=True, exist_ok=True)
 
 def build_micro_clusters(seqs):
-    # group short sequences skipped by ccd-hit(same length, hamming distance <= 1)
-    # merge connected neighbours, sequences without neighbours get their own id
     parent = {s: s for s in seqs}
 
     def find(x):
@@ -19,7 +15,6 @@ def build_micro_clusters(seqs):
             x = parent[x]
         return x
 
-    # compare only sequences of the same length
     by_len = {}
     for s in seqs:
         by_len.setdefault(len(s), []).append(s)
@@ -30,7 +25,6 @@ def build_micro_clusters(seqs):
                 if hamming_le1(group[i], group[j]):
                     parent[find(group[i])] = find(group[j])
 
-    # give every group a number
     root_to_id = {}
     result = {}
     for s in seqs:
@@ -46,12 +40,10 @@ def main():
     mic = pd.read_csv(out_dir / "mic_aggregated.csv")
     hc50 = pd.read_csv(out_dir / "hc50_merged.csv")
 
-    # sequences with at least one mic or hc50 measurement
     has_mic = set(mic.loc[mic.MIC_total_count.fillna(0) > 0, "sequence"])
     has_hc50 = set(hc50.loc[hc50.HC50_count.fillna(0) > 0, "sequence"])
     measured = has_mic | has_hc50
 
-    # short peptides stay only if they have a measurement
     is_short = pos.length <= short_len_max
     has_measurement = pos.sequence.isin(measured)
     keep = ~is_short | has_measurement
@@ -65,7 +57,6 @@ def main():
     print(f"  without measurement, removed: {int((is_short & ~has_measurement).sum())}")
     print(f"after filter:                  {len(filtered)}")
 
-    # micro-clusters for the short ones
     short_seqs = filtered.loc[filtered.length <= short_len_max, "sequence"].tolist()
     micro = build_micro_clusters(short_seqs)
     filtered["Micro_Cluster"] = filtered["sequence"].map(micro)
@@ -75,7 +66,6 @@ def main():
 
     filtered.to_csv(out_dir / "positives_filtered.csv", index=False)
 
-    # fasta for cd-hit, all filtered sequences (cd-hit skips the short ones itself)
     fasta_path = out_dir / "positives_for_cdhit.fasta"
     with open(fasta_path, "w") as f:
         for _, row in filtered.iterrows():

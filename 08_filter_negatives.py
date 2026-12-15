@@ -1,5 +1,3 @@
-# keeps the negatives that are not similar to any positive
-
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -13,7 +11,6 @@ def main():
     neg = pd.read_csv(out_dir / "negatives_raw.csv")
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
 
-    # long negatives: keep the ones that survived cd-hit-2d
     clean_path = out_dir / "negatives_clean.fasta"
     if not clean_path.exists():
         print(f"{clean_path} not found, run cd-hit-2d first")
@@ -23,7 +20,6 @@ def main():
     long_neg = neg[neg.length > short_len_max]
     long_ok = long_neg[long_neg.sequence.isin(clean_seqs)]
 
-    # short negatives: drop those within hamming distance 1 of any short amp
     short_neg = neg[neg.length <= short_len_max]
     short_amps = {}
     for seq in pos.loc[pos.length <= short_len_max, "sequence"]:
@@ -42,7 +38,6 @@ def main():
     print(f"total: {len(neg):6d} -> {len(final):6d}")
     print(f"positives: {len(pos)}  (negatives / positives: {len(final) / len(pos):.2f})")
 
-    # how many windows were lost in each length group
     before = neg["length"].apply(length_bin).value_counts()
     after = final["length"].apply(length_bin).value_counts()
     bins_order = ["<=10", "11-20", "21-30", "31-50", "51-100"]

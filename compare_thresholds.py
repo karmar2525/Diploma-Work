@@ -10,7 +10,6 @@ from config import out_dir, short_len_max
 from run_all import find_tool, WORD_SIZE
 from utils import hamming_le1, length_bin, plot_length_distribution
 
-# thresholds to compare, the pipeline files are not touched
 THRESHOLDS = (0.4, 0.5, 0.6)
 
 def main():
@@ -21,7 +20,6 @@ def main():
     long_neg = neg[neg.length > short_len_max]
     short_neg = neg[neg.length <= short_len_max]
 
-    # short negatives: the hamming filter does not depend on the threshold
     short_amps = {}
     for seq in pos.loc[pos.length <= short_len_max, "sequence"]:
         short_amps.setdefault(len(seq), []).append(seq)
@@ -44,7 +42,6 @@ def main():
             "-c", str(thr), "-n", str(WORD_SIZE[thr]), "-d", "0",
         ], check=True, stdout=subprocess.DEVNULL)
 
-        # keep the long negatives that survived and add the short ones
         clean_seqs = {str(r.seq) for r in SeqIO.parse(str(clean_path), "fasta")}
         long_ok = long_neg[long_neg.sequence.isin(clean_seqs)]
         final = pd.concat([long_ok, short_ok], ignore_index=True)
@@ -54,7 +51,6 @@ def main():
             f"Length distribution after CD-HIT-2D (identity threshold {pct}%): AMP vs non-AMP",
             out_dir / f"length_distribution_threshold_{pct}.png")
 
-        # share of windows lost in a length group
         after = final["length"].apply(length_bin).value_counts()
 
         def removed(bin_name):

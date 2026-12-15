@@ -7,22 +7,13 @@ import pandas as pd
 from config import out_dir
 from utils import make_aligner, sequence_identity
 
-# group positives by sequence identity instead of cd-hit clusters
-# the audit found highly similar peptides (>90%) in different cd-hit clusters
-# join peptides at the identity threshold; connected groups define group_id
-# save groups at 40%, 50% and 60%; config.py selects group_identity
-# run after 05 and before 10_build_master_table.py
-# run: python 20_regroup_positives.py
 
 THRESHOLDS = (0.4, 0.5, 0.6)
 MIN_IDENTITY = min(THRESHOLDS)
 
-# skip pairs with low normalized alignment scores
 SCORE_CUTOFF = 0.8
 
 def find_pairs(seqs):
-    # compare pairs that may meet the minimum identity
-    # skip very different lengths; sorted lengths allow early exit
     aligner = make_aligner()
     lengths = np.array([len(s) for s in seqs])
     order = np.argsort(lengths, kind="stable")
@@ -52,7 +43,6 @@ def find_pairs(seqs):
     return edges
 
 def connected_groups(n, edges, threshold):
-    # union-find: connected sequences form one group
     parent = list(range(n))
 
     def find(x):

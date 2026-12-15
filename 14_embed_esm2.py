@@ -1,4 +1,3 @@
-# ESM-2 embeddings of all the peptides: python 14_embed_esm2.py
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -7,11 +6,9 @@ import numpy as np
 import pandas as pd
 from config import out_dir, esm_model_name, embed_batch_size, random_seed
 
-# number of peptides in the test run
 n_test = 200
 
 def pick_device(torch):
-    # gpu if there is one, then the mac gpu, then the cpu
     if torch.cuda.is_available():
         return "cuda"
     if torch.backends.mps.is_available():
@@ -19,7 +16,6 @@ def pick_device(torch):
     return "cpu"
 
 def make_esm_embedder(model_name):
-    # load the model once, return a function that turns a list of sequences into vectors
     import torch
     from transformers import AutoTokenizer, EsmModel
 
@@ -34,7 +30,6 @@ def make_esm_embedder(model_name):
         with torch.no_grad():
             hidden = model(**batch).last_hidden_state
 
-        # average over the residues only, so without the start and end tokens and the padding
         mask = batch["attention_mask"].clone()
         lengths = mask.sum(dim=1)
         mask[:, 0] = 0
@@ -46,7 +41,6 @@ def make_esm_embedder(model_name):
     return embed
 
 def embed_all(seqs, embed, batch_size):
-    # sort by length so every batch has little padding, then put the vectors back in the original order
     order = np.argsort([len(s) for s in seqs], kind="stable")
     result = None
     start = time.time()

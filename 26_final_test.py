@@ -3,12 +3,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import argparse
 import time
+
 import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression, RidgeCV
-from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, f1_score, matthews_corrcoef, roc_auc_score
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -16,33 +17,22 @@ from sklearn.preprocessing import StandardScaler
 from config import out_dir, random_seed, esm_model_name
 from utils import FEATURE_SETS, add_composition, load_embeddings
 
-# final evaluation on the frozen test set, run once
-# train on all dev rows with fixed settings, then score the matching test rows
-
-# 95% intervals use bootstrap samples of whole groups
-# model differences use the same bootstrap samples
-
-# run rehearsal: python 26_final_test.py
-# run final evaluation once: python 26_final_test.py --final
-# models are fixed before opening the test set
-# main model: ESM-2 35M with logistic regression or ridge
-
 TAG = esm_model_name.split("/")[-1]
 DONE_FILE = out_dir / "final_test_done.txt"
 
-# model name, feature set and algorithm; first is the main model
 CLASSIFICATION_MODELS = [
+    ("ESM-2 + hand-made + logistic regression", "esm_hand", "logistic"),
     ("ESM-2 + logistic regression", "esm", "logistic"),
     ("hand-made + random forest", "hand", "forest"),
     ("3 physchem + logistic regression", "phys3", "logistic"),
     ("length only + logistic regression", "length", "logistic"),
 ]
 REGRESSION_MODELS = [
+    ("ESM-2 + hand-made + ridge", "esm_hand", "ridge"),
     ("ESM-2 + ridge", "esm", "ridge"),
     ("hand-made + ridge", "hand", "ridge"),
 ]
 
-# classification tasks: name, optional dataset filter and label column
 CLASSIFICATION_TASKS = [
     ("module 1: AMP vs non-AMP, negatives of the same lengths", "amp_set_1to1", "label"),
     ("module 1: AMP vs non-AMP, harder negatives", "amp_set_matched", "label"),
@@ -53,24 +43,25 @@ CLASSIFICATION_TASKS = [
     ("active against C. albicans", None, "Antifungal_Calbicans"),
     ("toxic on human erythrocytes (HC50 < 100 ug/ml)", None, "Toxic_human"),
 ]
-# regression tasks: name, target, optional weight and censoring columns
 REGRESSION_TASKS = [
     ("HC50 on human erythrocytes", "HC50_human_log10", "HC50_human_weight", "HC50_human_any_censored"),
     ("best MIC of the AMPs", "MIC_best_log10", None, None),
 ]
+
 
 def make_classifier(kind):
     if kind == "logistic":
         return make_pipeline(StandardScaler(), LogisticRegression(C=0.1, max_iter=2000))
     return RandomForestClassifier(n_estimators=100, min_samples_leaf=3, n_jobs=-1, random_state=random_seed)
 
+
 def make_ridge():
     return make_pipeline(StandardScaler(), RidgeCV(alphas=[1, 10, 100, 1000, 10000]))
+
 
 def load_data(final):
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     if not final:
-        # rehearsal excludes test rows
         master = master[master["split"] == "dev"].reset_index(drop=True)
     master = add_composition(master)
 
@@ -80,16 +71,18 @@ def load_data(final):
     if len(data) != len(master) or data[emb_cols].isna().any().any():
         sys.exit("some peptides have no embedding, run 14_embed_esm2.py again")
 
+    hand = FEATURE_SETS["composition + length + 3 physchem"]
     feature_sets = {
+        "esm_hand": emb_cols + hand,
         "esm": emb_cols,
-        "hand": FEATURE_SETS["composition + length + 3 physchem"],
+        "hand": hand,
         "phys3": FEATURE_SETS["3 physchem"],
         "length": ["length"],
     }
     return data, feature_sets
 
+
 def split_task(data, final, rows_filter, label):
-    # split task data into training and scoring rows
     task = data if rows_filter is None else data[data[rows_filter] == 1]
     task = task[task[label].notna()]
     dev = task[task["split"] == "dev"]
@@ -102,8 +95,11 @@ def split_task(data, final, rows_filter, label):
 
 def clf_metrics(y, score):
     if len(np.unique(y)) < 2:
-        return {"auroc": np.nan, "auprc": np.nan}
-    return {"auroc": roc_auc_score(y, score), "auprc": average_precision_score(y, score)}
+        return {"auroc": np.nan, "auprc": np.nan, "mcc": np.nan, "f1": np.nan, "accuracy": np.nan}
+    predicted = (score >= 0.5).astype(int)
+    return {"auroc": roc_auc_score(y, score), "auprc": average_precision_score(y, score),
+            "mcc": matthews_corrcoef(y, predicted), "f1": f1_score(y, predicted, zero_division=0),
+            "accuracy": accuracy_score(y, predicted)}
 
 
 def reg_metrics(y, pred, train_mean):
@@ -112,8 +108,6 @@ def reg_metrics(y, pred, train_mean):
 
 
 def bootstrap(groups, predictions, metric, n_boot, seed):
-    # resample whole groups; use the same draws for every model
-    # predictions map model names to arrays; metric returns scores for selected indices
     rng = np.random.RandomState(seed)
     members = {g: np.where(groups == g)[0] for g in np.unique(groups)}
     names = list(members)
@@ -170,7 +164,6 @@ def main(argv=None):
     data, feature_sets = load_data(args.final)
     results, delta_rows, prediction_rows = [], [], []
 
-    # classification
     for name, rows_filter, label in CLASSIFICATION_TASKS:
         train, test = split_task(data, args.final, rows_filter, label)
         y_train, y_test = train[label].astype(int).values, test[label].astype(int).values
@@ -191,9 +184,8 @@ def main(argv=None):
             prediction_rows += [{"task": name, "model": model_name, "ID_Peptide": i, "y_true": t, "score": v}
                                 for i, t, v in zip(test["ID_Peptide"], y_test, s)]
         print(f"{name}: train {len(train)}, test {len(test)}, {primary}: AUROC "
-              f"{estimates[primary]['auroc']:.3f}")
+              f"{estimates[primary]['auroc']:.3f}, MCC {estimates[primary]['mcc']:.3f}")
 
-    # regression
     for name, target, weight_col, censor_col in REGRESSION_TASKS:
         train, test = split_task(data, args.final, None, target)
         w = np.ones(len(train)) if weight_col is None else train[weight_col].fillna(1.0).values
@@ -213,7 +205,7 @@ def main(argv=None):
             groups = test["group_id"].values
             keep = np.where(mask)[0]
             estimates = {m: reg_metrics(y_test[keep], p[keep], train_mean) for m, p in preds.items()}
-            keep_index = {i: k for k, i in enumerate(keep)}   # subset positions
+            keep_index = {i: k for k, i in enumerate(keep)}
 
             def metric(idx, values, keep=keep, keep_index=keep_index):
                 idx = np.array([i for i in idx if i in keep_index])

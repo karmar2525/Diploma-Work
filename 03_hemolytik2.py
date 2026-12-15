@@ -1,4 +1,3 @@
-# reads the HC50 measurements of Hemolytik 2.0
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -13,7 +12,6 @@ out_dir.mkdir(parents=True, exist_ok=True)
 
 hemolytik_file = "Hemolytik2_complete_data.csv"
 
-# pieces of the patterns: unit, number and a < or > sign
 UNIT = r"(µM|μM|uM|µg/ml|μg/ml|ug/ml|mg/ml|mg/l|nM|mM)"
 NUM = r"(\d+(?:\.\d+)?)"
 OP = r"([<>≤≥~]?)"
@@ -31,27 +29,20 @@ RE_NONE = re.compile(
     rf"^\s*no\s+hemoly\w*\s*(?:at|@)\s*{OP}\s*{NUM}\s*{UNIT}",
     re.IGNORECASE)
 
-# these are skipped - MHC is the minimal hemolytic concentration, not HC50
-# the rest is qualitative or not about hemolysis
 RE_SKIP = re.compile(
     r"^\s*(MHC\b|zone of inhibition|low hemoly|moderate hemoly|high hemoly)",
     re.IGNORECASE)
 
-# no number in these so there is no HC50 to take
 NO_NUMBER = {"hemolytic", "non-hemolytic", "non hemolytic", "nonhemolytic"}
 
 CENSOR_MAP = {"=": "", "~": "", ">=": "≥", "<=": "≤", ">>": ">", "<<": "<"}
 
 
 def norm_unit(unit):
-    # mg/L is the same as ug/ml
     return "µg/ml" if unit.lower() == "mg/l" else unit
 
 
 def pct_to_censor(pct_op, pct, conc_op):
-    # from the percent of hemolysis at a concentration decide what we know about HC50
-    # "" = exact value, ">" = HC50 above the concentration, "<" = HC50 below it
-    # None = unclear entry skip it
     if conc_op in (">", "≥"):
         return conc_op if pct <= 50 else None
     if conc_op in ("<", "≤"):
@@ -66,18 +57,15 @@ def pct_to_censor(pct_op, pct, conc_op):
 
 
 def parse_activity(text):
-    # returns (value, unit, censor) or none
     if not isinstance(text, str):
         return None
     text = text.strip()
 
-    # LC50 style entries
     m = RE_LC50.search(text)
     if m:
         op = CENSOR_MAP.get(m.group(1) or "", m.group(1) or "")
         return float(m.group(2)), norm_unit(m.group(3)), op
 
-    # no hemolysis at
     m = RE_NONE.search(text)
     if m:
         conc_op, conc, unit = m.groups()
@@ -86,7 +74,6 @@ def parse_activity(text):
             return None
         return float(conc), norm_unit(unit), censor
 
-    # percent of hemolysis at a concentration
     m = RE_PCT.search(text)
     if m:
         pct_op, lo, hi, kind, conc_op, conc, unit = m.groups()
@@ -95,7 +82,6 @@ def parse_activity(text):
         if kind.lower().startswith("fraction"):
             lo = lo * 100
             hi = hi * 100 if hi is not None else None
-        # for a range take the end that is on the right side of 50%
         if hi is None:
             pct = lo
         elif hi < 50:
@@ -128,23 +114,19 @@ def main():
     df = pd.read_csv(path)
     print(f"loaded {len(df)} records from hemolytik 2.0")
 
-    # natural amino acids only
     df = df[df["non_nat"].isna()].copy()
     print(f"after natural aa filter: {len(df)}")
 
-    # clean the sequences and check the length
     df["sequence"] = df["seq"].apply(lambda x: clean_seq(x) if isinstance(x, str) else None)
     df = df.dropna(subset=["sequence"])
     df = df[df["sequence"].apply(is_valid_seq)]
     print(f"after length filter: {len(df)}")
 
-    # read value, unit and sign from the activity text
     parsed = df["activity"].apply(parse_activity)
     df["value"] = parsed.apply(lambda p: p[0] if p else np.nan)
     df["unit"] = parsed.apply(lambda p: p[1] if p else None)
     df["hc50_censor"] = parsed.apply(lambda p: p[2] if p else "")
 
-    # check what was left out
     act = df["activity"].fillna("").astype(str).str.strip()
     no_number = act.str.lower().isin(NO_NUMBER)
     skipped = act.apply(lambda a: bool(RE_SKIP.search(a)))
@@ -160,13 +142,11 @@ def main():
         print("most common not parsed (full list in hemolytik2_unparsed.csv):")
         print(counts.head(40).to_string())
 
-    # convert to ug/ml and drop values <= 0
     df = df.dropna(subset=["value"]).copy()
     df["hc50_ugml"] = df.apply(
         lambda r: convert_to_ugml(r["value"], r["unit"], r["sequence"]), axis=1)
     df = df[df["hc50_ugml"].notna() & (df["hc50_ugml"] > 0)].copy()
 
-    # one row per measurement, same columns as hc50_raw from dbaasp
     raw = pd.DataFrame({
         "sequence": df["sequence"],
         "hc50_value_original": df["value"],
@@ -178,7 +158,6 @@ def main():
     })
     raw.to_csv(out_dir / "hemolytik2_raw.csv", index=False)
 
-    # aggregation per sequence
     result = []
     for seq, group in raw.groupby("sequence"):
         vals = group["hc50_ugml"]

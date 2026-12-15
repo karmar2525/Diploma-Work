@@ -9,11 +9,9 @@ from utils import clean_seq, is_valid_seq
 out_dir.mkdir(parents=True, exist_ok=True)
 
 def load_fasta(path):
-    # the sequence object is passed on, clean_seq counts the ones that cannot be decoded
     return [(r.id, r.seq) for r in SeqIO.parse(str(path), "fasta")]
 
 def load_dbaasp_csv(path):
-    # sequences are in the SEQUENCE column, ids in ID
     df = pd.read_csv(path)
     records = []
     for i, row in df.iterrows():
@@ -23,14 +21,12 @@ def load_dbaasp_csv(path):
     return records
 
 def load_campr4_csv(path):
-    # this file sometimes needs latin1
     try:
         df = pd.read_csv(path, encoding="latin1")
     except Exception:
         df = pd.read_csv(path)
     records = []
     for i, row in df.iterrows():
-        # the column is spelled Seqence in this file
         seq_col = "Seqence" if "Seqence" in df.columns else "Sequence"
         seq = str(row[seq_col]) if pd.notna(row[seq_col]) else ""
         rid = str(row.get("Camp_ID", i))
@@ -48,7 +44,6 @@ def load_and_filter():
             print(f"warning: file missing {path}")
             continue
 
-        # pick the loader based on the file name
         if fname.endswith(".fasta") or fname.endswith(".fa"):
             raw = load_fasta(path)
         elif "dbaasp" in fname.lower():
@@ -58,7 +53,6 @@ def load_and_filter():
         else:
             raw = load_fasta(path)
 
-        # count why sequences are dropped
         n_raw = len(raw)
         n_encoding = n_empty = n_nonstd = n_wrong_length = 0
         kept = []
@@ -79,7 +73,6 @@ def load_and_filter():
                 continue
             kept.append((record_id, seq))
 
-        # remove duplicates inside the database
         seen = set()
         unique = []
         for record_id, seq in kept:
@@ -104,7 +97,6 @@ def load_and_filter():
     return comparison_rows, records_by_db
 
 def merge_across_databases(records_by_db):
-    # one row per sequence, with the databases it comes from
     seq_to_databases = {}
     seq_to_id = {}
 
@@ -115,7 +107,6 @@ def merge_across_databases(records_by_db):
                 seq_to_id[seq] = f"{db}:{record_id}"
             seq_to_databases[seq].add(db)
 
-    # sequences from apd6 get a flag
     apd6_seqs = {seq for _, seq in records_by_db.get(high_confidence_db, [])}
 
     rows = []
@@ -135,7 +126,6 @@ def merge_across_databases(records_by_db):
 def main():
     comparison_rows, records_by_db = load_and_filter()
 
-    # table to compare the databases
     pd.DataFrame(comparison_rows).to_csv(out_dir / "source_comparison.csv", index=False)
 
     merged = merge_across_databases(records_by_db)

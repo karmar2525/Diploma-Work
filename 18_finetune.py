@@ -1,7 +1,6 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# use cpu fallback for unsupported mac gpu operations
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import argparse
@@ -14,26 +13,13 @@ from config import (out_dir, random_seed, esm_model_name, hc50_trim, amp_neg_rat
                     mic_active_ugml)
 from evaluation import run_classification_task, run_regression_target
 
-# fine-tune ESM-2 for the three modules
-# same cross-validation as in 17 (folds, scores and columns)
-# only the model changes: ESM-2 is trained instead of using frozen embeddings
-# results can be compared directly
-# without arguments, nothing is trained
-# test run: python 18_finetune.py --dry-run
-# full run: python 18_finetune.py --task all
-# --mode head: train only the output layer
-# --mode last: also train the last encoder layers
-# --mode lora: use LoRA adapters (requires peft)
-# --mode full: train all weights
 
 DRY_RUN_MODEL = "facebook/esm2_t6_8M_UR50D"
-DRY_RUN_ROWS = 80    # peptides per task in the test run
+DRY_RUN_ROWS = 80
 
-# training time used for the estimate
 FIT_STATS = {"row_epochs": 0, "seconds": 0.0}
 
 def pick_device(torch):
-    # use gpu, mac gpu or cpu
     if torch.cuda.is_available():
         return "cuda"
     if torch.backends.mps.is_available():
@@ -41,13 +27,11 @@ def pick_device(torch):
     return "cpu"
 
 def make_net(model_name, mode, last_layers, lora_r):
-    # ESM-2 encoder with mean pooling and one output
     import torch
     from torch import nn
     from transformers import AutoTokenizer, EsmModel
     from transformers.utils import logging as hf_logging
 
-    # suppress repeated model loading messages
     hf_logging.set_verbosity_error()
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
@@ -80,7 +64,6 @@ def make_net(model_name, mode, last_layers, lora_r):
         def forward(self, input_ids, attention_mask):
             hidden = self.encoder(input_ids=input_ids,
                                   attention_mask=attention_mask).last_hidden_state
-            # mean over residues, as in 14_embed_esm2.py
             mask = attention_mask.clone()
             lengths = mask.sum(dim=1)
             mask[:, 0] = 0
@@ -91,19 +74,10 @@ def make_net(model_name, mode, last_layers, lora_r):
 
     return tokenizer, Net()
 
-# training history and fit counts
 HISTORY = []
 FIT_COUNT = {}
 
 class EsmFineTuner:
-    # scikit-learn style model for evaluation.py
-    # X contains sequences and group IDs for group holdout
-    # task: classification or regression
-    # each fit:
-    #   model starts from original ESM-2 weights
-    #   train on the remaining groups
-    #   use held out groups for early stopping and restore the best weights
-    #   cross-validation validation groups are never used
     def __init__(self, task, model_name, mode, epochs, lr, head_lr, batch_size,
                  last_layers=2, lora_r=8, val_fraction=0.1, patience=2, seed=random_seed,
                  name="", verbose=False):
@@ -131,7 +105,6 @@ class EsmFineTuner:
 
         self.net.eval()
         out = np.zeros(len(seqs), dtype=np.float32)
-        # sort by length to reduce padding
         order = np.argsort([len(x) for x in seqs], kind="stable")
         step = self.batch_size * 2
         with torch.no_grad():
@@ -141,7 +114,6 @@ class EsmFineTuner:
         return out
 
     def _loss(self, raw, target, weight):
-        # training loss on held out data
         if self.task == "classification":
             each = np.maximum(raw, 0) - raw * target + np.log1p(np.exp(-np.abs(raw)))
         else:
@@ -170,7 +142,6 @@ class EsmFineTuner:
         w = (np.ones(len(y), dtype=np.float32) if sample_weight is None
              else np.asarray(sample_weight, dtype=np.float32))
 
-        # split training groups into train and held out sets
         everything = np.arange(len(all_seqs))
         if self.val_fraction > 0 and len(set(all_groups)) >= 10:
             train_idx, val_idx = next(GroupShuffleSplit(
@@ -183,7 +154,6 @@ class EsmFineTuner:
 
         self.device = pick_device(torch)
         torch.manual_seed(self.seed)
-        # free the previous fold's model
         gc.collect()
         if self.device == "cuda":
             torch.cuda.empty_cache()
@@ -193,7 +163,6 @@ class EsmFineTuner:
                                             self.last_layers, self.lora_r)
         self.net.to(self.device)
 
-        # standardize regression labels using training data only
         self.y_mean, self.y_std = 0.0, 1.0
         target = y
         if self.task == "regression":
@@ -211,7 +180,6 @@ class EsmFineTuner:
 
         n = len(seqs)
         total_steps = self.epochs * int(np.ceil(n / self.batch_size))
-        # linearly reduce the learning rate to 10%
         scheduler = torch.optim.lr_scheduler.LambdaLR(
             optimizer, lambda step: 1.0 - 0.9 * min(step / max(total_steps, 1), 1.0))
 
@@ -267,11 +235,9 @@ class EsmFineTuner:
                     print(f"    stopped, the held out loss did not improve for {self.patience} epochs")
                 break
 
-        # use weights from the best held out epoch
         if best_state is not None:
             self._restore(best_state)
             if self.verbose:
-                # verify restored weights
                 after = self._loss(self._raw_seqs(val_seqs), val_target, val_w)
                 print(f"    restored the weights of epoch {best_epoch}, held out loss {after:.4f} "
                       f"(the best one was {best_loss:.4f})")
@@ -325,7 +291,6 @@ def parse_args(argv=None):
 
 
 def load_task_tables(args):
-    # keep row order so folds match 17_modules.py
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     dev = master[master["split"] == "dev"]
 
@@ -375,7 +340,6 @@ def main(argv=None):
 
     tables, sizes, y_col = load_task_tables(args)
     tasks = ["amp", "hc50", "candida"] if args.task in (None, "all") else [args.task]
-    # group IDs are used only for held out group splitting
     feature_sets = {"raw sequence": ["sequence", "group_id"]}
     label = f"ESM-2 fine-tuned ({tag}, {args.mode})"
 
@@ -385,13 +349,11 @@ def main(argv=None):
                             val_fraction=args.val_fraction, patience=args.patience, seed=args.seed,
                             name=name, verbose=args.dry_run)
 
-    # save run settings with each result
     settings = {"esm_model": args.model, "mode": args.mode, "epochs_max": args.epochs,
                 "batch_size": args.batch_size, "lr": args.lr, "head_lr": args.head_lr,
                 "val_fraction": args.val_fraction, "patience": args.patience, "seed": args.seed,
                 "last_layers": args.last_layers, "lora_r": args.lora_r}
 
-    # classification: modules 1 and 3
     results = []
     if "amp" in tasks:
         results.append(run_classification_task(
@@ -408,7 +370,6 @@ def main(argv=None):
         pd.concat(results, ignore_index=True).assign(**settings).to_csv(path, index=False)
         print(f"\nsaved: {path}")
 
-    # regression: module 2
     if "hc50" in tasks:
         df = tables["hc50"]
         heads = ["HC50_human"] if args.hc50_variant == "bounds" else ["HC50_human_exact"]
@@ -429,7 +390,6 @@ def main(argv=None):
         pd.DataFrame(rows).to_csv(path, index=False)
         print(f"saved: {path}")
 
-    # training loss curves
     if HISTORY:
         curves = pd.DataFrame(HISTORY).assign(**settings)
         path = out_dir / f"finetune_curves_{tag}_{args.mode}{suffix}.csv"
@@ -441,10 +401,9 @@ def main(argv=None):
             print(f"{name}: {part['fit'].nunique()} fits, the best epoch was {best['epoch'].mean():.1f} on average "
                   f"(of at most {args.epochs}), {len(part)} epochs trained")
 
-    # estimate full run time after a test run
     if args.dry_run and FIT_STATS["row_epochs"] > 0:
         per_row_epoch = FIT_STATS["seconds"] / FIT_STATS["row_epochs"]
-        full_rows = sum(0.8 * sizes[t] * 5 for t in tasks)    # 5 folds, 80% of the rows to train
+        full_rows = sum(0.8 * sizes[t] * 5 for t in tasks)
         minutes = per_row_epoch * full_rows * planned_epochs / 60
         print(f"\ntest run: {per_row_epoch * 1000:.1f} ms per peptide and epoch on this machine "
               f"with {tag}")

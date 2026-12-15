@@ -7,11 +7,9 @@ import subprocess
 from pathlib import Path
 from config import out_dir, neg_identity
 
-# cd-hit needs a word size (-n) that matches the identity threshold
 WORD_SIZE = {0.4: 2, 0.5: 3, 0.6: 4, 0.7: 5}
 
 def find_tool(name):
-    # pycharm does not always see the PATH from the terminal so check the homebrew folders too
     path = shutil.which(name)
     if path:
         return path
@@ -26,7 +24,6 @@ def run_cmd(cmd):
     subprocess.run(cmd, check=True)
 
 def cdhit_positives():
-    # cluster the positives at 40, 50 and 70% identity
     tool = find_tool("cd-hit")
     for thr in (0.4, 0.5, 0.7):
         run_cmd([
@@ -37,7 +34,6 @@ def cdhit_positives():
         ])
 
 def cdhit_negatives():
-    # remove negatives that are too similar to any positive
     tool = find_tool("cd-hit-2d")
     run_cmd([
         tool,
@@ -47,7 +43,6 @@ def cdhit_negatives():
         "-c", str(neg_identity), "-n", str(WORD_SIZE[neg_identity]), "-d", "0",
     ])
 
-# the order matters, every step reads files from the previous ones
 steps = [
     "01_build_positives.py",
     "02_dbaasp_activity.py",

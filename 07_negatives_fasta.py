@@ -1,5 +1,3 @@
-# writes the negatives longer than 10 aa to a fasta file for cd-hit-2d
-
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -10,7 +8,6 @@ out_dir.mkdir(parents=True, exist_ok=True)
 def main():
     neg = pd.read_csv(out_dir / "negatives_raw.csv")
 
-    # cd-hit skips sequences up to 10 aa so the short ones are filtered separately (08)
     long_neg = neg[neg.length > short_len_max]
     short_neg = neg[neg.length <= short_len_max]
 
@@ -18,7 +15,6 @@ def main():
     print(f"long (> {short_len_max} aa):        {len(long_neg)}  -> cd-hit-2d")
     print(f"short (<= {short_len_max} aa):      {len(short_neg)}  -> hamming filter (08)")
 
-    # only the sequences go to the fasta, the ids do not matter
     fasta_path = out_dir / "negatives_raw_long.fasta"
     with open(fasta_path, "w") as f:
         for i, seq in enumerate(long_neg["sequence"]):

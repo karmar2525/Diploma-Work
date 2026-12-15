@@ -11,19 +11,13 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from config import out_dir, esm_model_name
 
-# compare interval-aware HC50 models and extra hemolytik peptides
-# interval loss treats bounds as ranges instead of exact values
-# extra peptides are used only when not closely related to validation or test peptides
-# validation uses the same dev folds as 17_modules.py; the test set is untouched
-# scores: interval R2, exact-value R2 and spearman correlation
 
 TAG = esm_model_name.split("/")[-1]
 N_FOLDS = 5
-ALPHAS = (0.001, 0.01, 0.1, 1.0, 10.0)    # interval model penalty strengths
-EXTRA_WEIGHTS = (1.0, 0.3)                # extra peptide weights
+ALPHAS = (0.001, 0.01, 0.1, 1.0, 10.0)
+EXTRA_WEIGHTS = (1.0, 0.3)
 
 def point_estimate(low, high):
-    # use the value, bound or interval midpoint
     if np.isfinite(low) and np.isfinite(high):
         return (low + high) / 2
     return low if np.isfinite(low) else high
@@ -32,7 +26,6 @@ def distance_to_interval(pred, low, high):
     return np.maximum(low - pred, 0.0) + np.maximum(pred - high, 0.0)
 
 def fit_interval_linear(X, low, high, weight, alpha):
-    # minimize weighted squared distance to intervals with L2 penalty
     n, d = X.shape
     w = weight / weight.sum()
 
@@ -51,7 +44,6 @@ def fit_interval_linear(X, low, high, weight, alpha):
     return result.x[:d], result.x[d]
 
 def choose_alpha(X, low, high, weight, groups):
-    # choose the penalty by group cross-validation within the training data
     scores = {alpha: [] for alpha in ALPHAS}
     for tr, va in GroupKFold(n_splits=3).split(X, groups=groups):
         for alpha in ALPHAS:
@@ -82,7 +74,6 @@ def main():
     emb = np.load(out_dir / f"embeddings_hc50_{TAG}.npz", allow_pickle=True)
     vector = dict(zip([str(i) for i in emb["ids"]], emb["embeddings"]))
 
-    # keep the same dev rows and folds as 17_modules.py
     ours = master[(master["split"] == "dev") & master["HC50_human_log10"].notna()].reset_index(drop=True)
     by_seq = intervals.drop_duplicates("sequence").set_index("sequence")
     low = np.array([by_seq.loc[s, "log_low"] if s in by_seq.index else y
@@ -95,7 +86,6 @@ def main():
     print(f"our dev peptides: {len(ours)}, exact: {int((low == high).sum())}, "
           f"lower bound only: {int(np.isinf(high).sum())}, upper bound only: {int(np.isinf(low).sum())}")
 
-    # extra Hemolytik peptides
     extra = intervals[~intervals["in_our_amps"]].reset_index(drop=True)
     extra_low, extra_high = extra["log_low"].values, extra["log_high"].values
     extra_estimate = np.array([point_estimate(a, b) for a, b in zip(extra_low, extra_high)])
@@ -103,7 +93,6 @@ def main():
     blocked_by_test = extra["similar_to_test"].values
     print(f"extra peptides: {len(extra)}, never usable (relatives of the test set): {int(blocked_by_test.sum())}")
 
-    # model, training data and extra peptide weight
     models = [("ridge", "ours", None), ("interval", "ours", None), ("ridge", "ours + extra", 1.0)]
     models += [("interval", "ours + extra", w) for w in EXTRA_WEIGHTS]
 
@@ -126,7 +115,6 @@ def main():
                 hi_tr = np.concatenate([hi_tr, extra_high[usable]])
                 est_tr = np.concatenate([est_tr, extra_estimate[usable]])
                 w_tr = np.concatenate([w_tr, np.full(int(usable.sum()), extra_weight)])
-                # keep each extra peptide separate in inner cross-validation
                 g_tr = np.concatenate([g_tr, [f"extra_{i}" for i in np.where(usable)[0]]])
 
             scaler = StandardScaler().fit(X_tr)

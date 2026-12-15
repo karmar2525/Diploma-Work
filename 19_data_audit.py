@@ -5,37 +5,32 @@ import argparse
 import re
 import time
 from collections import Counter
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import NearestNeighbors
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from config import data_dir, out_dir, random_seed, esm_model_name, amp_neg_ratios, negative_files
 from evaluation import run_classification_task
-from utils import (AMINO_ACIDS, add_composition, load_embeddings, make_aligner,
+from utils import (AMINO_ACIDS, add_composition, all_pairs, connected_groups, load_embeddings, make_aligner,
                    sequence_identity as identity)
 
-# audit the AMP data; no model selection
-# amino acid composition
-# sequence origins
-# sequence identity to training data
-# UMAP by class, fold, origin and length
-# skip identity: python 19_data_audit.py --skip-identity
-# skip UMAP: python 19_data_audit.py --skip-umap
 
 BLUE, PINK, GREY = "#4c78b8", "#e377a8", "#9a9a9a"
 TAG = esm_model_name.split("/")[-1]
 N_FOLDS = 5
-TOP_CANDIDATES = 3      # the identity is calculated for this many best scoring partners of a sequence
-LEVELS = (0.4, 0.6)     # identity levels that are reported
+TOP_CANDIDATES = 3
+LEVELS = (0.4, 0.6)
+
 
 def load_rows(ratio):
-    # keep the same row order and folds as in 17_modules.py
     column = f"amp_set_1to{ratio:g}"
     master = pd.read_csv(out_dir / "master_table.csv", low_memory=False)
     if column not in master.columns:
@@ -43,8 +38,8 @@ def load_rows(ratio):
     rows = add_composition(master[master[column] == 1].reset_index(drop=True))
     return master, rows
 
+
 def fold_numbers(rows):
-    # folds 1 to 5 for dev, 0 for test
     fold = np.zeros(len(rows), dtype=int)
     dev_idx = np.where(rows["split"] == "dev")[0]
     dev = rows.iloc[dev_idx]
@@ -54,7 +49,7 @@ def fold_numbers(rows):
         fold[dev_idx[val]] = number
     return fold
 
-# 1. composition
+
 def composition_report(rows):
     dev = rows[rows["split"] == "dev"]
     cols = [f"frac_{a}" for a in AMINO_ACIDS]
@@ -63,7 +58,7 @@ def composition_report(rows):
                          index=list(AMINO_ACIDS))
     table["AMP / non-AMP"] = table["AMP"] / table["non-AMP"]
 
-    print("\n 1. amino acid composition (mean % of the sequence, dev part) ")
+    print("\n1. amino acid composition (mean % of the sequence, dev part)")
     print(table.sort_values("AMP / non-AMP", ascending=False).round(2).to_string())
 
     x = np.arange(len(AMINO_ACIDS))
@@ -78,15 +73,13 @@ def composition_report(rows):
     plt.savefig(out_dir / "audit_composition.png", dpi=300)
     plt.close()
 
-    # compare composition and length alone
     make_lr = lambda: make_pipeline(StandardScaler(), LogisticRegression(C=0.1, max_iter=2000))
     run_classification_task("composition alone against length alone (dev, 5-fold by group)",
                             dev, "label", {"composition only": cols, "length only": ["length"]},
                             {"logistic regression": make_lr})
 
-# 2. origin
+
 def read_fasta_organisms(path):
-    # extract species from fasta headers
     pattern = re.compile(r"^>\w+\|([^|]+)\|\S+.*? OS=(.+?) OX=")
     organisms = {}
     with open(path, errors="ignore") as f:
@@ -97,8 +90,9 @@ def read_fasta_organisms(path):
                     organisms[m.group(1)] = m.group(2)
     return organisms
 
+
 def origin_report(master, rows):
-    print("\n 2. where the sequences come from ")
+    print("\n2. where the sequences come from")
 
     pos_module = rows[rows["label"] == 1]["source_dbs"].value_counts()
     pos_all = master[master["label"] == 1]["source_dbs"].value_counts()
@@ -134,15 +128,14 @@ def origin_report(master, rows):
     show = counts.head(12)
     plt.barh(show.index[::-1], show.values[::-1], color=PINK)
     plt.xlabel("Number of negatives")
-    plt.title("Species of the negative sequences (12 most common)")
+    plt.title("Species of the negatives (12 most common)")
     plt.tight_layout()
     plt.savefig(out_dir / "audit_negative_organisms.png", dpi=300)
     plt.close()
     return neg["organism"]
 
-# 3. maximum identity
+
 def score_matrix(aligner, queries, refs, same_set):
-    # normalized alignment score for candidate selection
     lq = np.array([len(s) for s in queries])
     lr = np.array([len(s) for s in refs])
     S = np.full((len(queries), len(refs)), -np.inf, dtype=np.float32)
@@ -155,13 +148,14 @@ def score_matrix(aligner, queries, refs, same_set):
                 S[j, i] = value
     return S
 
+
 def best_identity(aligner, query, refs, score_row, candidates):
-    # identity to the best scoring partner
     if len(candidates) == 0:
         return np.nan, -1
     order = np.argsort(-score_row[candidates])[:TOP_CANDIDATES]
     best = max(((identity(aligner, query, refs[candidates[o]]), candidates[o]) for o in order))
     return best
+
 
 def summarize(comparison, query, reference, values):
     v = np.asarray(values, dtype=float)
@@ -172,8 +166,9 @@ def summarize(comparison, query, reference, values):
         row[f"share >= {level:.0%}"] = (v >= level).mean()
     return row
 
+
 def identity_report(rows):
-    print("\n 3. maximum identity to the training sequences ")
+    print("\n3. maximum identity to the training sequences")
     aligner = make_aligner()
 
     dev = rows[rows["split"] == "dev"].reset_index(drop=True)
@@ -189,7 +184,6 @@ def identity_report(rows):
     S_test = score_matrix(aligner, test_seqs, dev_seqs, same_set=False)
     print(f"scores test x dev: {time.time() - start:.0f} s")
 
-    # compare each validation sequence with its fold's training data
     cv_same = np.full(len(dev), np.nan)
     cv_other = np.full(len(dev), np.nan)
     cv_partner = np.full(len(dev), -1)
@@ -203,7 +197,6 @@ def identity_report(rows):
                 aligner, dev_seqs[i], dev_seqs, S_dev[i], train_by_class[1 - y_dev[i]])
         print(f"fold {number} done, {time.time() - start:.0f} s")
 
-    # compare test sequences with all dev data
     dev_by_class = {1: np.where(y_dev == 1)[0], 0: np.where(y_dev == 0)[0]}
     test_same = np.full(len(test), np.nan)
     test_other = np.full(len(test), np.nan)
@@ -229,8 +222,6 @@ def identity_report(rows):
     print(summary.round(2).to_string(index=False))
     summary.to_csv(out_dir / "audit_max_identity_summary.csv", index=False)
 
-    # save closest same-class pairs
-    # different clusters may indicate missed clustering
     columns = ["ID_Peptide", "sequence", "group_id", "Cluster_ID_40", "Cluster_ID_70", "source_dbs"]
     pair_tables = []
     for name, query, reference, partner, same in (
@@ -280,9 +271,9 @@ def identity_report(rows):
     plt.savefig(out_dir / "audit_max_identity.png", dpi=300)
     plt.close()
 
-# 4. umap
+
 def umap_report(rows, organism):
-    print("\n 4. UMAP of the embeddings ")
+    print("\n4. UMAP of the embeddings")
     try:
         import umap
     except ImportError:
@@ -328,7 +319,6 @@ def umap_report(rows, organism):
     fold_names = np.where(fold == 0, "test", [f"fold {f}" for f in fold])
     categorical(axes[0, 1], fold_names, "Fold of the cross-validation (test = frozen test set)")
 
-    # positives by database, negatives by species
     origin = []
     top_species = set()
     if organism is not None:
@@ -344,7 +334,6 @@ def umap_report(rows, organism):
                 origin.append("non-AMP")
             else:
                 origin.append(f"non-AMP: {species}" if species in top_species else "non-AMP: other species")
-    # color by sequence origin
     names = pd.Series(origin).value_counts().index.tolist()
     amp_names = [n for n in names if n.startswith("AMP")]
     neg_names = [n for n in names if not n.startswith("AMP")]
@@ -366,12 +355,139 @@ def umap_report(rows, organism):
     plt.close()
     print(f"saved: audit_umap.png and audit_umap_coordinates.csv in {out_dir}")
 
+
+def umap_negatives_report(master):
+    print("\n5. UMAP of the AMPs and the two kinds of negatives")
+    try:
+        import umap
+    except ImportError:
+        print("umap-learn is not installed, run: pip install umap-learn")
+        return
+    emb_path = out_dir / f"embeddings_{TAG}.npz"
+    if not emb_path.exists():
+        print(f"no file {emb_path}, run 14_embed_esm2.py first")
+        return
+
+    amp = master[(master["label"] == 1) & (master["amp_set_1to1"] == 1)]
+    same = master[(master["label"] == 0) & (master["amp_set_1to1"] == 1)]
+    hard = master[(master["label"] == 0) & (master["amp_set_matched"] == 1)]
+    both = set(same["ID_Peptide"]) & set(hard["ID_Peptide"])
+    print(f"strong AMPs: {len(amp)}, negatives of the same lengths: {len(same)}, "
+          f"harder negatives: {len(hard)}, in both: {len(both)}")
+
+    group = {i: "AMP" for i in amp["ID_Peptide"]}
+    group.update({i: "negative, same length" for i in same["ID_Peptide"]})
+    group.update({i: "both kinds of negatives" if i in both else "harder negative" for i in hard["ID_Peptide"]})
+    rows = master[master["ID_Peptide"].isin(group)][["ID_Peptide"]].copy()
+    rows["group"] = rows["ID_Peptide"].map(group)
+
+    emb = load_embeddings(emb_path).drop_duplicates("ID_Peptide")
+    emb_cols = [c for c in emb.columns if c.startswith("emb_")]
+    data = rows.merge(emb, on="ID_Peptide", how="left")
+    if len(data) != len(rows) or data[emb_cols].isna().any().any():
+        print("some sequences have no embedding, skipping")
+        return
+    X = data[emb_cols].values
+
+    xy = umap.UMAP(n_neighbors=15, min_dist=0.1, metric="cosine", random_state=random_seed).fit_transform(X)
+    pd.DataFrame({"ID_Peptide": data["ID_Peptide"], "group": data["group"], "x": xy[:, 0], "y": xy[:, 1]}).to_csv(
+        out_dir / "audit_umap_negatives_coordinates.csv", index=False)
+
+    neighbours = NearestNeighbors(n_neighbors=16, metric="cosine").fit(X).kneighbors(X, return_distance=False)[:, 1:]
+    is_amp = (data["group"] == "AMP").values
+    share = is_amp[neighbours].mean(axis=1)
+    summary = []
+    for name in ["negative, same length", "harder negative", "both kinds of negatives"]:
+        mask = (data["group"] == name).values
+        if mask.sum():
+            summary.append({"group": name, "n": int(mask.sum()),
+                            "mean share of AMPs among the 15 neighbours": round(share[mask].mean(), 3),
+                            "median": round(float(np.median(share[mask])), 3)})
+    summary = pd.DataFrame(summary)
+    summary.to_csv(out_dir / "audit_umap_negatives_summary.csv", index=False)
+    print(summary.to_string(index=False))
+
+    colors = {"AMP": BLUE, "negative, same length": PINK, "harder negative": "#e08a2e",
+              "both kinds of negatives": "#7b5aa6"}
+    panels = [
+        ("All groups", ["negative, same length", "both kinds of negatives", "harder negative", "AMP"]),
+        ("AMPs and negatives of the same lengths", ["negative, same length", "both kinds of negatives", "AMP"]),
+        ("AMPs and harder negatives", ["harder negative", "both kinds of negatives", "AMP"]),
+    ]
+    fig, axes = plt.subplots(1, 3, figsize=(17, 5.5))
+    for ax, (title, names) in zip(axes, panels):
+        for name in names:
+            mask = (data["group"] == name).values
+            if mask.sum():
+                ax.scatter(xy[mask, 0], xy[mask, 1], s=8, alpha=0.7, color=colors[name],
+                           label=f"{name} ({mask.sum()})")
+        ax.set_title(title)
+        ax.legend(markerscale=2, fontsize=8)
+        ax.set_xticks([])
+        ax.set_yticks([])
+    plt.tight_layout()
+    plt.savefig(out_dir / "audit_umap_negatives.png", dpi=300)
+    plt.close()
+    print(f"saved: audit_umap_negatives.png, audit_umap_negatives_coordinates.csv and "
+          f"audit_umap_negatives_summary.csv in {out_dir}")
+
+
+def full_table_report(master, workers):
+    print("\n6. identity of all pairs of the whole table (positives and negatives together)")
+    table = master.reset_index(drop=True)
+    print(f"{len(table)} sequences, {workers} processes")
+    edges = all_pairs(table["sequence"].tolist(), workers)
+    pairs = pd.DataFrame(edges, columns=["i", "j", "identity"])
+
+    label = table["label"].values
+    pairs["classes"] = np.where(label[pairs["i"]] + label[pairs["j"]] == 2, "AMP - AMP",
+                                np.where(label[pairs["i"]] + label[pairs["j"]] == 0,
+                                         "non-AMP - non-AMP", "AMP - non-AMP"))
+    pairs["different group"] = (table["group_id"].values[pairs["i"]] != table["group_id"].values[pairs["j"]])
+    pairs["dev - test"] = (table["split"].values[pairs["i"]] != table["split"].values[pairs["j"]])
+
+    rows = []
+    for threshold in (0.4, 0.5, 0.6):
+        part = pairs[pairs["identity"] >= threshold]
+        for classes in ["AMP - AMP", "AMP - non-AMP", "non-AMP - non-AMP"]:
+            sub = part[part["classes"] == classes]
+            rows.append({"identity": threshold, "classes": classes, "pairs": len(sub),
+                         "in different groups": int(sub["different group"].sum()),
+                         "between dev and test": int(sub["dev - test"].sum())})
+    summary = pd.DataFrame(rows)
+    print(summary.to_string(index=False))
+    summary.to_csv(out_dir / "audit_full_table_summary.csv", index=False)
+
+    joint = connected_groups(len(table), edges, 0.6)
+    current = pd.factorize(table["group_id"])[0]
+    pairs_of_groups = pd.DataFrame({"joint": joint, "current": current}).drop_duplicates()
+    merged = pairs_of_groups.groupby("joint")["current"].nunique()
+    mixed = pd.Series(label).groupby(joint).nunique()
+    print(f"\ngroups now: {current.max() + 1}, groups of the whole table at 0.6: {joint.max() + 1}")
+    print(f"groups of the whole table that join more than one group used now: {int((merged > 1).sum())} "
+          f"(they contain {int(merged[merged > 1].sum())} of the groups used now)")
+    print(f"groups of the whole table with both AMPs and non-AMPs: {int((mixed > 1).sum())}")
+
+    risky = pairs[(pairs["identity"] >= 0.6) & (pairs["different group"] | pairs["dev - test"])].copy()
+    risky["sequence_1"] = table["sequence"].values[risky["i"]]
+    risky["sequence_2"] = table["sequence"].values[risky["j"]]
+    risky["id_1"] = table["ID_Peptide"].values[risky["i"]]
+    risky["id_2"] = table["ID_Peptide"].values[risky["j"]]
+    risky.drop(columns=["i", "j"]).to_csv(out_dir / "audit_full_table_pairs.csv", index=False)
+    print(f"pairs with an identity of at least 0.6 between two groups or between dev and test: {len(risky)}")
+    print(f"saved: audit_full_table_summary.csv and audit_full_table_pairs.csv in {out_dir}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="checks of the data of the amp module")
     parser.add_argument("--ratio", type=float, default=amp_neg_ratios[0],
                         help="negatives per positive, the set from 10_build_master_table.py")
     parser.add_argument("--skip-identity", action="store_true", help="skip the slow part (3)")
-    parser.add_argument("--skip-umap", action="store_true", help="skip the umap (4)")
+    parser.add_argument("--skip-umap", action="store_true", help="skip the umaps (4 and 5)")
+    parser.add_argument("--full-table", action="store_true",
+                        help="also run part 6: the identity of all pairs of the whole table (about half an hour)")
+    parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1),
+                        help="number of processes for part 6")
     args = parser.parse_args(argv)
 
     master, rows = load_rows(args.ratio)
@@ -383,13 +499,16 @@ def main(argv=None):
     if not args.skip_identity:
         identity_report(rows)
     if not args.skip_umap:
-        # match species to negative rows only
         full = pd.Series(index=rows.index, dtype=object)
         if organism is not None:
             full.loc[organism.index] = organism
         umap_report(rows, full if organism is not None else None)
+        umap_negatives_report(master)
+    if args.full_table:
+        full_table_report(master, args.workers)
 
     print(f"\nall files are in {out_dir}: audit_*.png, audit_*.csv")
+
 
 if __name__ == "__main__":
     main()

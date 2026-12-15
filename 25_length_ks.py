@@ -9,10 +9,6 @@ import pandas as pd
 from scipy.stats import ks_2samp
 from config import out_dir, amp_neg_ratios
 
-# compare peptide length distributions with the two-sample Kolmogorov-Smirnov test
-# D measures the largest difference between cumulative distributions; p does not prove equality
-# interpret p > 0.05 as no detected difference; with large samples, also consider D
-# p values are approximate because sequence lengths are discrete
 
 BLUE, PINK = "#4c78b8", "#e377a8"
 
@@ -59,12 +55,10 @@ def main():
     rows = []
     figure, axes = plt.subplots(1, 2, figsize=(12, 4.5))
 
-    # compare all positive and negative peptides
     pos, neg = master[master.label == 1]["length"], master[master.label == 0]["length"]
     result = compare(rows, "all AMPs against all negatives", pos, neg, "AMP", "non-AMP")
     panel(axes[0], "All peptides of the table", pos.values, neg.values, result)
 
-    # compare module 1 datasets
     first = f"amp_set_1to{amp_neg_ratios[0]:g}"
     sets = {f"module 1, 1:{amp_neg_ratios[0]:g}": first, "module 1, harder negatives": "amp_set_matched"}
     for name, column in sets.items():
@@ -76,13 +70,11 @@ def main():
             if name.startswith("module 1, 1:") and part == "dev + test":
                 panel(axes[1], f"Dataset of module 1 ({name.split(', ')[1]})", p.values, n.values, result)
 
-    # compare dev and test lengths within each class
     for cls, cls_name in ((1, "AMP"), (0, "non-AMP")):
         dev = master[(master.label == cls) & (master.split == "dev")]["length"]
         test = master[(master.label == cls) & (master.split == "final_test")]["length"]
         compare(rows, f"split, all {cls_name}", dev, test, "dev", "test")
 
-    # compare long positives with filtered negative sequences
     positives = out_dir / "positives_filtered.csv"
     if positives.exists():
         pos_long = pd.read_csv(positives, usecols=["length"])["length"]

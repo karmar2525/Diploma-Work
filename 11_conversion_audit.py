@@ -5,13 +5,10 @@ from config import out_dir, random_seed
 from utils import molecular_weight
 
 def main():
-    # load the raw mic data
     mic_raw = pd.read_csv(out_dir / "mic_raw.csv")
 
-    # take only rows where the unit was µM (that is where the conversion happens)
     mic_um = mic_raw[mic_raw["unit_original"] == "µM"].dropna(subset=["mic_ugml"])
 
-    # 10 random examples
     samples = mic_um.sample(n=min(10, len(mic_um)), random_state=random_seed)
 
     print("examples of the conversion µM -> µg/ml for a manual check")
@@ -24,7 +21,6 @@ def main():
     print("  Chapter 2: Biochemical Evolution.")
     print()
 
-    # recalculate every example by hand and compare with the result from the code
     rows = []
     for _, row in samples.iterrows():
         seq = row["sequence"]
@@ -49,7 +45,6 @@ def main():
     print(f"checked {len(rows)} random examples")
     print(f"all match: {(df['match'] == 'OK').all()}")
 
-    # add the source of the formula to the csv
     source_info = pd.DataFrame([
         {"sequence (first 20 aa)": "Conversion formula: µg/ml = µM × MW [Da] / 1000"},
         {"sequence (first 20 aa)": "Reference: Stryer L, Berg JM, Tymoczko JL (2002) Biochemistry, 5th ed."},

@@ -6,13 +6,8 @@ import numpy as np
 import pandas as pd
 from config import out_dir, esm_model_name, embed_batch_size
 
-# ESM-2 embeddings for all human HC50 peptides, including extra Hemolytik data
-# use the same model and pooling as 14_embed_esm2.py
-# embeddings are keyed by sequence for 23_hc50_experiments.py
-# run: python 22_embed_hc50.py
 
 def load_module(path):
-    # load a module whose filename starts with a digit
     spec = importlib.util.spec_from_file_location("embed14", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

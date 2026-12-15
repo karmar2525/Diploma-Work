@@ -1,5 +1,3 @@
-# cuts the windows of the negatives from the cytoplasmic proteins of UniProt
-
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -16,7 +14,6 @@ out_dir.mkdir(parents=True, exist_ok=True)
 random.seed(random_seed)
 
 def load_proteins():
-    # load the whole proteins and remove duplicates
     proteins = []
     seen = set()
     n_encoding = n_nonstd = n_dup = 0
@@ -52,12 +49,10 @@ def load_proteins():
 
 
 def parent_accession(protein_id):
-    # sp|P12345|name_human gives P12345
     parts = protein_id.split("|")
     return parts[1] if len(parts) >= 2 else protein_id
 
 def cut_windows(proteins, target_lengths, pos_seqs):
-    # sample a protein for each length, using unused proteins first and reusing only if needed
     proteins = sorted(proteins, key=lambda p: len(p[1]))
     lens = [len(p[1]) for p in proteins]
 
@@ -66,7 +61,6 @@ def cut_windows(proteins, target_lengths, pos_seqs):
     n_failed = 0
 
     for L in target_lengths:
-        # proteins shorter than the window are not possible
         lo = bisect.bisect_left(lens, L)
         if lo >= len(proteins):
             n_failed += 1
@@ -82,7 +76,6 @@ def cut_windows(proteins, target_lengths, pos_seqs):
             start = random.randint(0, len(seq) - L)
             window = seq[start:start + L]
 
-            # skip windows that are the same as an amp or as another window
             if window in pos_seqs or window in windows:
                 continue
 
@@ -111,7 +104,6 @@ def cut_windows(proteins, target_lengths, pos_seqs):
 def main():
     proteins = load_proteins()
 
-    # lengths of the windows come from the lengths of the amps
     pos = pd.read_csv(out_dir / "positives_filtered.csv")
     target_lengths = pos["length"].tolist()
     random.shuffle(target_lengths)
@@ -127,7 +119,6 @@ def main():
 
     negatives.to_csv(out_dir / "negatives_raw.csv", index=False)
 
-    # check that the lengths of both classes match
     print("\nlength comparison (AMP vs non-AMP):")
     comp = pd.DataFrame({
         "AMP": pos["length"].describe(percentiles=[.1, .25, .5, .75, .9]),
